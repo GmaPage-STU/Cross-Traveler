@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Cross-Traveler</title>
+</head>
+<body class="mode-overworld ow-party-hidden ow-map-simple">
+
+<div id="game-container">
+  <!-- 遇敵／切換場景閃光轉場層 -->
+  <div id="encounter-flash"></div>
+
+  <!-- HD-2D 景深與暗角層 -->
+  <div class="vignette-overlay" id="vignette-overlay"></div>
+  <div class="dof-top"></div>
+  <div class="dof-bottom"></div>
+
+  <!-- =====================================================================
+       Sprint 2: 探索地圖 HUD (15x15 小地圖、營火互動、觸控方向鍵)
+       ===================================================================== -->
+  <div id="overworld-hud" class="overworld-only">
+    <div class="ow-top-left">
+      <div class="ow-zone-title">
+        <span id="ow-zone-name">🏜️ 荒漠前哨營地</span>
+        <span id="ow-coord-label" style="font-size:10px;color:#80deea;">(7, 12)</span>
+      </div>
+      <div class="ow-map-mode-bar" id="ow-map-mode-bar" role="group" aria-label="地圖顯示模式">
+        <button class="ow-map-mode-btn" data-map-mode="collapsed" data-action="setOverworldMapMode" data-arg="collapsed">收起</button>
+        <button class="ow-map-mode-btn active" data-map-mode="simple" data-action="setOverworldMapMode" data-arg="simple">簡易</button>
+        <button class="ow-map-mode-btn" data-map-mode="detail" data-action="setOverworldMapMode" data-arg="detail">詳細</button>
+      </div>
+      <div class="ow-zone-sub" id="ow-zone-sub">WASD / 方向鍵探索 · 4 人蛇行跟隨<br>北方石門可進入【幽暗地下遺跡】</div>
+      <div class="minimap-wrap">
+        <canvas id="minimap-canvas" width="105" height="105"></canvas>
+        <div class="minimap-legend">
+          <div class="legend-row"><span class="legend-dot" style="background:#00e5ff;"></span> 4 人小隊</div>
+          <div class="legend-row"><span class="legend-dot" style="background:#ff9800;"></span> 營火／寶箱</div>
+          <div class="legend-row"><span class="legend-dot" style="background:#7c4dff;"></span> 傳送石門</div>
+          <div class="legend-row"><span class="legend-dot" style="background:#ef5350;"></span> 巡邏魔物</div>
+          <div class="legend-row"><span class="legend-dot" style="background:#d500f9;"></span> 區域 BOSS</div>
+          <div class="legend-row" style="margin-top:2px;color:#ffd54f;">💰 金幣：<strong id="ow-gold-count">$200</strong></div>
+          <div class="legend-row" style="color:#ffe082;">🃏 封印卡：<strong id="ow-card-count">2</strong></div>
+        </div>
+      </div>
+      <div class="ow-boss-progress" id="ow-boss-progress">👑 沙魔 ⬜ · 法老 ⬜</div>
+      <div class="ow-map-detail-info" id="ow-map-detail-info"></div>
+    </div>
+
+    <!-- 任務 3.1.2: 大地圖半透明 7 大分類主選單列 -->
+    <nav class="ow-main-nav" id="ow-main-nav" aria-label="大地圖主選單">
+      <button class="ow-nav-btn" id="btn-nav-map" data-ow-tab="map" data-action="openOverworldMenu" data-arg="map">🗺️ 地圖</button>
+      <button class="ow-nav-btn" id="btn-nav-player" data-ow-tab="player" data-action="openOverworldMenu" data-arg="player">🧑 玩家</button>
+      <button class="ow-nav-btn" id="btn-nav-pet" data-ow-tab="pet" data-action="openOverworldMenu" data-arg="pet">🐾 寵物</button>
+      <button class="ow-nav-btn" id="btn-nav-bag" data-ow-tab="bag" data-action="openOverworldMenu" data-arg="bag">🎒 背包</button>
+      <button class="ow-nav-btn" id="btn-nav-party" data-ow-tab="party" data-action="openOverworldMenu" data-arg="party">👥 隊伍</button>
+      <button class="ow-nav-btn" id="btn-nav-codex" data-ow-tab="codex" data-action="openOverworldMenu" data-arg="codex">📖 圖鑑</button>
+      <button class="ow-nav-btn" id="btn-nav-settings" data-ow-tab="settings" data-action="openOverworldMenu" data-arg="settings">⚙️ 設定</button>
+    </nav>
+
+    <div id="campfire-prompt" data-action="triggerCurrentInteraction">
+      <span id="campfire-prompt-text">🔥 營火暖光安全區：點擊或按 [E] 開啟營火營地（免費回HP · 補魔 $1/點 · 換水晶 · 買封印卡）</span>
+    </div>
+
+    <!-- 任務 2.7.1: 左下角 360° 半透明虛擬搖桿（鍵盤 WASD／方向鍵保持隱藏式支援） -->
+    <div class="ow-joystick" id="ow-joystick" aria-label="360度虛擬搖桿">
+      <div class="ow-joystick-ring">
+        <span class="joy-tick joy-n"></span>
+        <span class="joy-tick joy-s"></span>
+        <span class="joy-tick joy-w"></span>
+        <span class="joy-tick joy-e"></span>
+      </div>
+      <div class="ow-joystick-knob" id="ow-joystick-knob"></div>
+    </div>
+
+    <div class="ow-bottom-actions">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="hex-btn ow-migrated-action" id="btn-ow-camp" data-action="returnToCampAndRest">🔥 回營火營地</button>
+        <button class="hex-btn ow-migrated-action" id="btn-ow-bag" style="border-color:#69f0ae;color:#b9f6ca;" data-action="openFieldBagModal">🎒 旅途背包</button>
+        <button class="hex-btn" id="btn-ow-honor" style="display:none;border-color:#ffd54f;color:#ffe082;box-shadow:0 0 12px rgba(255,213,79,0.28);" data-action="openVictoryModal">🏆 榮譽紀錄</button>
+        <button class="hex-btn ow-migrated-action" id="btn-ow-warp" style="border-color:#80deea;color:#80deea;" data-action="toggleZoneShortcut">🌀 傳送至暗黑遺跡</button>
+        <button class="hex-btn ow-migrated-action" id="btn-ow-respawn" data-action="respawnOverworldEnemies">🔄 重置本區魔物</button>
+      </div>
+      <button class="hex-btn ow-migrated-action" id="btn-ow-boss" style="border-color:#ff5252;color:#ffab91;" data-action="quickChallengeBoss">⚔️ 直衝本區 BOSS 戰</button>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       Sprint 3: 營火營地 4 合 1 整補選單 (免費回HP / $1補魔 / 主角換水晶 / 商店 / 寵物)
+       ===================================================================== -->
+  <div class="campfire-modal" id="campfire-modal">
+    <div class="modal-header">
+      <h3>🔥 荒漠前哨營火營地</h3>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span style="font-size:12px;font-weight:800;color:#ffd54f;" id="camp-wallet-label">💰 $200 · 🃏 2 張</span>
+        <button class="close-btn" data-action="closeCampfireModal">✕</button>
+      </div>
+    </div>
+
+    <div class="camp-tabs">
+      <button class="camp-tab-btn active" id="ctab-rest" data-action="switchCampfireTab" data-arg="rest">🔥 休整/補魔</button>
+      <button class="camp-tab-btn" id="ctab-crystal" data-action="switchCampfireTab" data-arg="crystal">💎 主角水晶</button>
+      <button class="camp-tab-btn" id="ctab-shop" data-action="switchCampfireTab" data-arg="shop">🛒 補給商店</button>
+      <button class="camp-tab-btn" id="ctab-pets" data-action="switchCampfireTab" data-arg="pets">🐾 寵物整編</button>
+    </div>
+
+    <div id="campfire-tab-body"></div>
+
+    <div class="camp-footer">
+      <span style="font-size:10.5px;color:#90a4ae;">屬性相剋：地 ➔ 水 ➔ 火 ➔ 風 ➔ 地</span>
+      <div style="display:flex;gap:8px;">
+        <!-- Sprint 3 需求 4：存檔只做按鈕，不綁定事件、不作反應 -->
+        <button class="mini-action-btn" type="button" id="btn-save-placeholder">💾 儲存進度</button>
+        <button class="mini-action-btn gold" type="button" data-action="closeCampfireModal">離開營火</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       任務 2.3.1: 探索地圖「🎒 旅途背包」戰鬥外續航彈窗 (僅探索模式可用)
+       ===================================================================== -->
+  <div class="campfire-modal field-bag-modal overworld-only" id="field-bag-modal">
+    <div class="modal-header">
+      <h3>🎒 旅途背包與紙娃娃裝備</h3>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span style="font-size:11.5px;font-weight:800;color:#80deea;" id="field-bag-summary">🧪 2 · 🥖 2 · 🌿 2</span>
+        <button class="close-btn" data-action="closeFieldBagModal">✕</button>
+      </div>
+    </div>
+    <div id="field-bag-body">
+      <div class="camp-card" style="font-size:12px;color:#cfd8dc;">
+        🎒 旅途背包彈窗框架已就緒，待 2.3.2 載入隊員對象與補給清單。
+      </div>
+    </div>
+    <div class="bag-popover-backdrop" id="bag-item-popover-backdrop" data-self-only="1" data-action="closeBagItemPopover">
+      <div class="bag-item-popover" id="bag-item-popover"></div>
+    </div>
+    <div class="camp-footer">
+      <span style="font-size:10.5px;color:#90a4ae;">無營火地城探索必備 · 按 [ESC] 關閉</span>
+      <button class="mini-action-btn gold" type="button" data-action="closeFieldBagModal">關閉背包</button>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       任務 3.3.2: 大地圖「🧑 玩家」單點能力值與加點面板 (僅探索模式可用)
+       ===================================================================== -->
+  <div class="campfire-modal player-modal overworld-only" id="player-modal">
+    <div class="modal-header">
+      <h3>🧑 玩家能力與成長</h3>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span style="font-size:11.5px;font-weight:800;color:#69f0ae;" id="player-points-pill">✨ 可分配點數：0</span>
+        <button class="close-btn" data-action="closePlayerModal">✕</button>
+      </div>
+    </div>
+    <div id="player-modal-body"></div>
+    <div class="camp-footer">
+      <span style="font-size:10.5px;color:#90a4ae;">主角每次升級獲得 +1 能力點 · 按 [ESC] 關閉</span>
+      <button class="mini-action-btn gold" type="button" data-action="closePlayerModal">關閉介面</button>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       任務 3.4.2: 大地圖「🐾 寵物」五行寵物位（最多 5 隻）單點面板
+       ===================================================================== -->
+  <div class="campfire-modal pet-modal overworld-only" id="pet-modal">
+    <div class="modal-header">
+      <h3>🐾 五行寵物位</h3>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span style="font-size:11.5px;font-weight:800;color:#80deea;" id="pet-count-pill">1 / 5 隻</span>
+        <button class="close-btn" data-action="closePetModal">✕</button>
+      </div>
+    </div>
+    <div id="pet-modal-body"></div>
+    <div class="camp-footer">
+      <span style="font-size:10.5px;color:#90a4ae;">單點寵物槽檢視能力並控制出戰／休息 · 按 [ESC] 關閉</span>
+      <button class="mini-action-btn gold" type="button" data-action="closePetModal">關閉介面</button>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       任務 3.6.2: 大地圖「👥 隊伍」三態顯示與旅伴／單人管理面板
+       ===================================================================== -->
+  <div class="campfire-modal party-modal overworld-only" id="party-modal">
+    <div class="modal-header">
+      <h3>👥 隊伍與旅伴管理</h3>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span style="font-size:11.5px;font-weight:800;color:#80deea;" id="party-count-pill">4 / 4 人</span>
+        <button class="close-btn" data-action="closePartyModal">✕</button>
+      </div>
+    </div>
+    <div id="party-modal-body"></div>
+    <div class="bag-popover-backdrop" id="companion-detail-backdrop" data-self-only="1" data-action="closeCompanionDetail">
+      <div class="bag-item-popover" id="companion-detail-popover" style="width:min(440px,92vw);"></div>
+    </div>
+    <div class="camp-footer">
+      <span style="font-size:10.5px;color:#90a4ae;">切換大地圖隊伍列、管理旅伴或解散變單人 · 按 [ESC] 關閉</span>
+      <button class="mini-action-btn gold" type="button" data-action="closePartyModal">關閉介面</button>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       任務 3.8.2: 系統設定與 GM 工具彈窗（一般設定 / GM 系統，分類分頁零 emoji）
+       ===================================================================== -->
+  <div class="campfire-modal settings-modal overworld-only" id="settings-modal">
+    <div class="modal-header">
+      <h3>系統設定與 GM 工具</h3>
+      <button class="close-btn" data-action="closeSettingsModal">✕</button>
+    </div>
+    <div id="settings-modal-body"></div>
+    <div class="camp-footer">
+      <span style="font-size:10.5px;color:#90a4ae;">設定會即時套用於探索與戰鬥 · 按 [ESC] 關閉</span>
+      <button class="mini-action-btn gold" type="button" data-action="closeSettingsModal">關閉設定</button>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       任務 2.4.2: 雙 BOSS 制霸「🏆 通關榮譽結算」彈窗 (僅探索模式可用)
+       ===================================================================== -->
+  <div class="campfire-modal victory-modal overworld-only" id="victory-modal">
+    <div class="modal-header">
+      <h3>🏆 雙王制霸 · 通關榮譽結算</h3>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span style="font-size:12px;font-weight:900;color:#ffe082;" id="victory-score-pill">總分 0 pt</span>
+        <button class="close-btn" data-action="closeVictoryModal">✕</button>
+      </div>
+    </div>
+    <div id="victory-modal-body" style="display:flex;flex-direction:column;gap:10px;"></div>
+    <div class="camp-footer" id="victory-modal-footer">
+      <span style="font-size:10.5px;color:#90a4ae;">榮譽戰績已記錄 · 按 [ESC] 關閉</span>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <button class="mini-action-btn" id="btn-victory-reset" type="button" data-action="resetDualBossChallenge">🔄 重置雙王挑戰</button>
+        <button class="mini-action-btn gold" id="btn-victory-continue" type="button" data-action="continueFreeExploration">🗺️ 繼續自由探索</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 頂部回合與敏捷順序軸 (僅戰鬥模式) -->
+  <div class="top-bar battle-only">
+    <div class="turn-diamond">
+      <div class="turn-diamond-inner">TURN<strong id="turn-num">1</strong></div>
+    </div>
+    <div class="order-track" id="order-track"></div>
+  </div>
+
+  <!-- 左上開發者工具列 -->
+  <div class="dev-toolbar">
+    <button class="dev-btn vfx-accent dev-tool-hidden" id="btn-open-vfx" data-action="toggleModal" data-arg="vfx-modal">✨ PixelVFX 開發測試台</button>
+    <button class="dev-btn dev-tool-hidden" id="btn-open-sprite" data-action="toggleModal" data-arg="sprite-modal">🎨 角色 Sprite Sheet 工坊</button>
+    <div class="dev-fps-badge dev-tool-hidden" id="dev-fps-hud" aria-live="off">📊 FPS -- · 畫質 --</div>
+    <button class="dev-btn ow-migrated-action" id="btn-open-bestiary" data-action="toggleModal" data-arg="bestiary-modal">📖 魔物圖鑑</button>
+    <button class="dev-btn ow-migrated-action" id="btn-sound-toggle" data-action="toggleSound">🔊 音效: 開</button>
+  </div>
+
+  <!-- =====================================================================
+       開發者彈窗 1：PixelVFX 開發測試台 (測試、匯出 PNG、上傳外部 VFX 圖集)
+       ===================================================================== -->
+  <div class="studio-modal" id="vfx-modal">
+    <div class="modal-header">
+      <h3>✨ PixelVFX 開發測試台（參考 pixelfx 引擎）</h3>
+      <button class="close-btn" data-action="toggleModal" data-arg="vfx-modal">✕</button>
+    </div>
+
+    <div class="section-label">1. 點擊立即在 3D 舞台測試內建 14 套像素 VFX</div>
+    <div class="vfx-btn-grid" id="vfx-preset-grid"></div>
+
+    <div class="sheet-preview-wrap">
+      <canvas id="vfx-live-canvas" class="pixel-preview-canvas" width="96" height="96"></canvas>
+      <div class="sheet-guide" style="flex:1;">
+        <div><strong id="vfx-selected-title" style="color:#80deea;">乾坤一擲 (qiankun)</strong></div>
+        <div id="vfx-selected-meta" style="margin-top:2px;">8 幀 · 64×64 · Additive 發光 · 同步動態點光源</div>
+        <div style="display:flex; gap:6px; margin-top:7px; flex-wrap:wrap;">
+          <button class="mini-action-btn gold" data-action="fireSelectedVFXOnStage">▶ 3D 舞台試放</button>
+          <button class="mini-action-btn green" data-action="downloadSelectedVFXSheet">⬇️ 下載 VFX 圖集 (.png)</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="section-label" style="margin-top:2px;">2. 匯入外部 VFX Sprite Sheet (pixelfx / goldensun_html5)</div>
+    <div class="form-row">
+      <span>綁定至技能槽：</span>
+      <select id="vfx-bind-slot" data-change="syncVFXCustomFields">
+        <option value="meteor">meteor (超強隕石魔法)</option>
+        <option value="qiankun">qiankun (乾坤一擲)</option>
+        <option value="multishot">multishot (亂射)</option>
+        <option value="heal">heal (超強補血魔法)</option>
+        <option value="frost">frost (超強冰凍魔法)</option>
+        <option value="flame_slash">flame_slash (陽炎劍 / 火息)</option>
+        <option value="wind_blade">wind_blade (強風刃 / 音波)</option>
+        <option value="slash_combo">slash_combo (連擊・破 / 斬擊)</option>
+        <option value="break_shatter">break_shatter (破防碎盾)</option>
+        <option value="sandstorm_ult">sandstorm_ult (BOSS 毀滅沙暴)</option>
+        <option value="seal_card">seal_card (精靈盟約封印陣)</option>
+        <option value="status_poison">status_poison (異常：劇毒毒霧)</option>
+        <option value="status_petrify">status_petrify (異常：石化岩封)</option>
+        <option value="status_confuse">status_confuse (異常：混亂幻星)</option>
+      </select>
+    </div>
+
+    <div class="form-row">
+      <span>Cols <input type="number" id="vfx-cols" value="8" min="1" max="32"></span>
+      <span>Rows <input type="number" id="vfx-rows" value="1" min="1" max="16"></span>
+      <span>FPS <input type="number" id="vfx-fps" value="14" min="2" max="45"></span>
+      <span>縮放 <input type="number" id="vfx-scale" value="2.8" step="0.2" min="0.6" max="8"></span>
+    </div>
+
+    <div class="form-row">
+      <label style="display:flex;align-items:center;gap:6px;cursor:pointer;">
+        <span>點光源色：</span>
+        <input type="color" id="vfx-light-color" value="#ff8f00">
+      </label>
+      <label style="display:flex;align-items:center;gap:5px;cursor:pointer;">
+        <input type="checkbox" id="vfx-additive" checked>
+        <span>Additive 發光混合</span>
+      </label>
+      <button class="mini-action-btn" style="border-color:#ff8a80;color:#ff8a80;" data-action="resetCustomVFXSlot">還原內建</button>
+    </div>
+
+    <label class="file-upload-box">
+      📂 上傳外部 VFX Sprite Sheet (.png) 並立即綁定測試
+      <input type="file" id="vfx-file-input" accept="image/*" style="display:none" data-change="handleVFXUpload">
+    </label>
+  </div>
+
+  <!-- =====================================================================
+       開發者彈窗 2：角色 Sprite Sheet 工坊
+       ===================================================================== -->
+  <div class="studio-modal" id="sprite-modal">
+    <div class="modal-header">
+      <h3>🎨 角色 / 寵物 / 魔物 Sprite Sheet 工坊</h3>
+      <button class="close-btn" data-action="toggleModal" data-arg="sprite-modal">✕</button>
+    </div>
+
+    <div class="form-row">
+      <span>選擇單位：</span>
+      <select id="sprite-unit-select" data-change="updateSpritePreviewCanvas">
+        <option value="p1">P1 辛 (紅髮劍士)</option>
+        <option value="pet1">水龍蜥 (辛的寵物)</option>
+        <option value="p2">P2 烏嚕 (戰斧少女)</option>
+        <option value="pet2">殺人螳螂 (烏嚕寵物)</option>
+        <option value="p3">P3 托布 (金髮魔術師)</option>
+        <option value="pet3">綠翼使魔 (托布寵物)</option>
+        <option value="p4">P4 蘭斯 (精靈弓手)</option>
+        <option value="pet4">赤目石像鬼 (蘭斯寵物)</option>
+        <option value="e1">荒漠狂暴沙魔 (BOSS)</option>
+        <option value="e2">劇毒仙人掌怪 A</option>
+        <option value="e3">遺跡武裝骸骨 B</option>
+        <option value="e4">暗影幽靈 (地城)</option>
+        <option value="e5">古代石魔像 (地城)</option>
+        <option value="e6">遺跡暗黑法老 (地城 BOSS)</option>
+      </select>
+    </div>
+
+    <div class="form-row">
+      <span>網格 (Cols × Rows)：</span>
+      <div>
+        橫 <input type="number" id="sheet-cols" value="4" min="1" max="16" data-change="onSpriteGridChange"> ×
+        縱 <input type="number" id="sheet-rows" value="2" min="1" max="16" data-change="onSpriteGridChange">
+      </div>
+    </div>
+
+    <label class="file-upload-box">
+      📂 點擊上傳自訂 PNG Sprite Sheet (支援 1×1 或 4×2 動作集)
+      <input type="file" id="sprite-file-input" accept="image/*" style="display:none" data-change="handleSpriteFileUpload">
+    </label>
+
+    <div class="sheet-preview-wrap">
+      <canvas id="sheet-preview-canvas" class="pixel-preview-canvas" width="144" height="72"></canvas>
+      <div class="sheet-guide">
+        <div><strong>Row 0：</strong>4 幀待機呼吸 (Idle)</div>
+        <div><strong>Row 1：</strong>4 幀攻擊揮砍/施法 (Attack)</div>
+        <div style="color:#80deea;margin-top:3px;">※ customDepthMaterial 同步 3D 像素影子</div>
+      </div>
+    </div>
+
+    <div class="form-row" style="gap:6px;">
+      <button class="mini-action-btn" data-action="downloadCurrentSpriteSheet">⬇️ 下載當前單位 (.png)</button>
+      <button class="mini-action-btn green" data-action="downloadAll4HeroSheets">📦 一鍵下載 4 主角＋使魔</button>
+      <button class="mini-action-btn gold" data-action="testSelectedSpriteAttack">⚔️ 測試攻擊幀</button>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       Sprint 4 (Step 3): 魔物圖鑑收藏彈窗 (探索／戰鬥隨時查閱弱點與收服進度)
+       ===================================================================== -->
+  <div class="studio-modal" id="bestiary-modal">
+    <div class="modal-header">
+      <h3>荒漠與遺跡・冒險圖鑑</h3>
+      <button class="close-btn" data-action="toggleModal" data-arg="bestiary-modal">✕</button>
+    </div>
+    <div id="bestiary-body"></div>
+  </div>
+
+  <!-- 戰鬥播報橫幅 -->
+  <div id="battle-skill-banner" aria-hidden="true"></div>
+  <div id="battle-banner">歡迎來到 HD-2D 荒漠營地！用 WASD 或左下方向鍵探索 15×15 地圖</div>
+
+  <!-- 敵方 3D 投影護盾與像素弱點層 (僅戰鬥模式) -->
+  <div id="enemy-overlays" class="battle-only"></div>
+
+  <!-- 右側 4 組隊伍狀態面板 (探索與戰鬥皆保留顯示血魔與換寵) -->
+  <div class="party-panel" id="party-panel"></div>
+
+  <!-- 左下角精簡 4 主掣指令啟動列＋二段式浮窗 (僅戰鬥模式；任務 3.12) -->
+  <div class="command-drawer battle-only" id="command-drawer">
+    <div class="cmd-popover-stack" id="cmd-popover-stack">
+      <div class="cmd-popover cmd-stage1-popover" id="cmd-stage1-popover" role="dialog" aria-label="戰鬥指令選單">
+        <div class="cmd-popover-head">
+          <span class="cmd-popover-title" id="cmd-stage1-title">選擇技能</span>
+          <button type="button" class="cmd-popover-close" data-action="closeCommandPopovers">收起</button>
+        </div>
+        <div class="cmd-tab-pane" id="cmd-pane-attack"></div>
+        <div class="skill-grid" id="skill-grid"></div>
+        <div class="item-action-row" id="item-action-row"></div>
+        <div class="seal-action-row" id="seal-action-row"></div>
+        <div class="cmd-tab-pane" id="cmd-pane-guard"></div>
+      </div>
+      <div class="cmd-popover cmd-stage2-popover" id="cmd-stage2-popover" role="dialog" aria-label="選擇目標">
+        <div class="cmd-popover-head">
+          <span class="cmd-popover-title" id="cmd-stage2-title">選擇目標</span>
+          <button type="button" class="cmd-popover-close" data-action="backToCommandStage1">返回</button>
+        </div>
+        <div class="cmd-target-list" id="cmd-stage2-body"></div>
+      </div>
+    </div>
+    <div class="drawer-header">
+      <div class="actor-title" id="drawer-actor-name">辛 (紅髮劍士) [主控]</div>
+      <div class="boost-ctrl" id="boost-ctrl">
+        <div class="boost-seg-bar" id="boost-seg-bar">
+          <button type="button" class="boost-seg-btn active" data-boost="0" data-action="setBoostLevel" data-arg="0" data-arg-type="number">BP0</button>
+          <button type="button" class="boost-seg-btn" data-boost="1" data-action="setBoostLevel" data-arg="1" data-arg-type="number">Lv1</button>
+          <button type="button" class="boost-seg-btn" data-boost="2" data-action="setBoostLevel" data-arg="2" data-arg-type="number">Lv2</button>
+          <button type="button" class="boost-seg-btn" data-boost="3" data-action="setBoostLevel" data-arg="3" data-arg-type="number">Lv3</button>
+        </div>
+      </div>
+    </div>
+    <div class="cmd-tabs" id="cmd-tabs">
+      <button type="button" class="cmd-tab-btn" data-cmd-tab="attack" data-action="switchCommandTab" data-arg="attack">攻擊</button>
+      <button type="button" class="cmd-tab-btn" data-cmd-tab="skill" data-action="switchCommandTab" data-arg="skill">技能</button>
+      <button type="button" class="cmd-tab-btn" data-cmd-tab="item" data-action="switchCommandTab" data-arg="item">道具</button>
+      <button type="button" class="cmd-tab-btn" data-cmd-tab="guard" data-action="switchCommandTab" data-arg="guard">防禦</button>
+    </div>
+    <div class="cmd-target-mini">
+      <span>目標：<strong id="target-name-label">荒漠狂暴沙魔 (BOSS)</strong></span>
+      <span id="cmd-planned-summary" style="color:#80deea;font-weight:700;"></span>
+    </div>
+  </div>
+
+  <!-- 底部號令與開戰列 (僅戰鬥模式；任務 3.10.2 收合為向上彈出「號令」選單) -->
+  <div class="bottom-bar battle-only">
+    <div class="battle-orders-anchor" id="battle-orders-anchor">
+      <div class="battle-orders-menu" id="battle-orders-menu" role="menu" aria-label="隊長號令選單">
+        <div class="battle-orders-menu-title">隊長號令</div>
+        <button class="battle-orders-item" type="button" data-action="focusWeakestAndClose">全員集火破盾</button>
+        <button class="battle-orders-item" type="button" data-action="rerollAIAndClose">AI 重新思考</button>
+        <button class="battle-orders-item" type="button" id="speed-btn" data-action="toggleSpeed">演出速度: 1x</button>
+        <button class="battle-orders-item" type="button" data-action="maxBoostAndClose">全員 BOOST</button>
+        <div class="battle-orders-divider"></div>
+        <button class="battle-orders-item danger" type="button" id="btn-battle-escape" data-action="confirmBattleOrderAction" data-arg="escape">撤退回地圖</button>
+        <button class="battle-orders-item danger" type="button" id="btn-battle-retry" data-action="confirmBattleOrderAction" data-arg="retry">重試本戰</button>
+      </div>
+      <button class="hex-btn battle-orders-trigger" type="button" id="btn-battle-orders-toggle" data-action="toggleBattleOrdersMenu" aria-expanded="false" aria-controls="battle-orders-menu">
+        號令 <span class="orders-caret">▲</span>
+      </button>
+    </div>
+    <button class="attack-start-btn" id="start-turn-btn" data-action="executeTurn">
+      攻擊開始<span>START BATTLE TURN</span>
+    </button>
+  </div>
+</div>
+
+<!-- Three.js r128 CDN -->
+
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

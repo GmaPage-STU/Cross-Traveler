@@ -1,0 +1,1097 @@
+import * as THREE from 'three';
+import { BESTIARY_CATALOG, CAPTURED_MONSTER_TEMPLATES, ENEMY_FORMATIONS, ITEM_CATALOG, PARTY_TEMPLATE, STATUS_META } from '../data/gameData.js';
+import { GAME_RULES, PIXEL_ICONS, applyGuardDamageReduction, calcCaptureRate, calcCrystalMultiplier, clearUnitStatuses, ensureStatuses, formatCrystalLabel, recordBestiary, soundFX } from '../data/rules.js';
+import { hooks } from '../core/hooks.js';
+import { gameState, rt, syncActivePetToBag } from '../core/state.js';
+import { CommandDispatcher } from '../core/dispatcher.js';
+import { createAnimatedBillboardUnit } from '../scene/sprites.js';
+import { BATTLE_BOSS_SCALE_MULT, BATTLE_CENTER_STAGE_POS, BATTLE_ENEMY_SCALE_MULT, BATTLE_HERO_SCALE, BATTLE_HERO_X, BATTLE_HERO_Z, BATTLE_PET_SCALE, BATTLE_PET_X, BATTLE_PET_Z, TARGET_CAM_LOOK, disposeObject3D, flushPendingQualityDowngrade, getBattleBaseCamPos, triggerDarkStageCast } from '../scene/threeScene.js';
+import { returnToOverworld } from '../world/overworld.js';
+import { decideAITeammateAction, spawnSpeechBubble } from './ai.js';
+
+export function initPartyBattleUnits() {
+  if (gameState.partyInitialized && rt.partyState.length > 0) return;
+
+  rt.partyState = JSON.parse(JSON.stringify(PARTY_TEMPLATE));
+
+  // 初始化隊長寵物背包 (放入初始水龍蜥，後續封印收服的新魔物皆會加入此陣列)
+  if (gameState.capturedPets.length === 0 && rt.partyState[0]?.pet) {
+    gameState.capturedPets.push(JSON.parse(JSON.stringify(rt.partyState[0].pet)));
+    gameState.activePetId = rt.partyState[0].pet.id;
+  }
+
+  // 任務 3.13B：《大陸的霸者》4 組斜向雙排階梯站位（前排寵物＋後排主人，由左上向右下平行展開）
+  const heroX = BATTLE_HERO_X;
+  const heroZ = BATTLE_HERO_Z;
+  const petX = BATTLE_PET_X;
+  const petZ = BATTLE_PET_Z;
+
+  rt.partyState.forEach((p, idx) => {
+    ensureStatuses(p);
+    p.boostLevel = 0;
+    p.basePos = new THREE.Vector3(heroX[idx], 0, heroZ[idx]);
+    const heroObj = createAnimatedBillboardUnit(p.id, BATTLE_HERO_SCALE);
+    p.mesh = heroObj.mesh;
+    p.animator = heroObj.animator;
+    p.mesh.position.copy(p.basePos);
+    rt.battleGroup.add(p.mesh);
+
+    if (p.pet) {
+      ensureStatuses(p.pet);
+      p.pet.basePos = new THREE.Vector3(petX[idx], 0, petZ[idx]);
+      const petSpriteId = p.pet.sourceUnitId || p.pet.id;
+      const petObj = createAnimatedBillboardUnit(petSpriteId, BATTLE_PET_SCALE);
+      p.pet.mesh = petObj.mesh;
+      p.pet.animator = petObj.animator;
+      p.pet.mesh.position.copy(p.pet.basePos);
+      if (p.pet.mirrorForParty) p.pet.mesh.scale.x = -1;
+      p.pet.mesh.visible = p.hasPet && p.pet.hp > 0;
+      rt.battleGroup.add(p.pet.mesh);
+    }
+  });
+
+  if (typeof hooks.syncPlayerEquipmentStats === 'function') {
+    hooks.syncPlayerEquipmentStats(rt.partyState[0]);
+  }
+  gameState.partyInitialized = true;
+}
+
+
+export function startBattleEncounter(formationKey = 'boss_sand', keepPartyStatus = true) {
+  if (!gameState.partyInitialized) initPartyBattleUnits();
+
+  // 清除前一場戰鬥的敵方 3D 精靈並完整釋放幾何／材質／貼圖
+  rt.enemyState.forEach(e => {
+    if (e.mesh) {
+      rt.battleGroup.remove(e.mesh);
+      disposeObject3D(e.mesh);
+      e.mesh = null;
+    }
+  });
+
+  rt.turnNumber = 1;
+  gameState.bossFirstEnrageDone = false;
+  gameState.activeFormationKey = formationKey;
+
+  // 重置或沿用 4 人小隊狀態，並歸位 3D 模型與清除殘留異常
+  rt.partyState.forEach(p => {
+    clearUnitStatuses(p);
+    p.boostLevel = 0;
+    if (!keepPartyStatus) {
+      p.hp = p.maxHp;
+      p.mp = p.maxMp;
+      p.bp = 1;
+    } else {
+      p.bp = Math.max(1, p.bp || 1);
+    }
+    const isInParty = p.inParty !== false;
+    if (p.mesh) {
+      p.mesh.position.copy(p.basePos);
+      p.mesh.material.color.setHex(0xffffff);
+      p.mesh.visible = isInParty && p.hp > 0;
+      if (p.animator) p.animator.playState('idle');
+    }
+    if (p.pet) {
+      clearUnitStatuses(p.pet);
+      if (!keepPartyStatus) {
+        p.pet.hp = p.pet.maxHp;
+        p.pet.mp = p.pet.maxMp;
+      }
+      if (p.pet.mesh) {
+        p.pet.mesh.position.copy(p.pet.basePos);
+        p.pet.mesh.material.color.setHex(0xffffff);
+        p.pet.mesh.visible = isInParty && p.hasPet && p.pet.hp > 0;
+        if (p.pet.animator) p.pet.animator.playState('idle');
+      }
+    }
+  });
+
+  // 依 GAME_DATA.formations 生成本場敵方魔物與 3D 投影弱點 HUD
+  const formation = ENEMY_FORMATIONS[formationKey] || ENEMY_FORMATIONS.boss_sand;
+  rt.enemyState = JSON.parse(JSON.stringify(formation));
+
+  const overlayEl = document.getElementById('enemy-overlays');
+  if (overlayEl) overlayEl.innerHTML = '';
+
+  rt.enemyState.forEach(e => {
+    const spriteKey = e.spriteId || e.templateKey || e.id;
+    recordBestiary(spriteKey, 'seen');
+
+    e.basePos = new THREE.Vector3(e.pos[0], e.pos[1], e.pos[2]);
+    e.captured = false;
+    e.broken = false;
+    e.charging = false;
+
+    const scaleFactor = e.isBoss ? BATTLE_BOSS_SCALE_MULT : BATTLE_ENEMY_SCALE_MULT;
+    e.renderScale = Number(((e.scale || 1.65) * scaleFactor).toFixed(2));
+    const enObj = createAnimatedBillboardUnit(spriteKey, e.renderScale);
+    e.mesh = enObj.mesh;
+    e.animator = enObj.animator;
+    e.mesh.position.copy(e.basePos);
+    rt.battleGroup.add(e.mesh);
+
+    if (overlayEl) {
+      const chargeLabel = spriteKey === 'e6'
+        ? '⚠️ 蓄力中：暗黑法老滅世咒！請破盾打斷！'
+        : '⚠️ 蓄力中：荒漠毀滅沙暴！請破盾打斷！';
+      const weakIcons = (e.weaknesses || []).map(w => `<div class="weak-icon">${PIXEL_ICONS[w] || ''}</div>`).join('');
+      // 腳下 HUD：固定顯示護盾數字＋血條；名稱／水晶／捕獲率僅在被選中為目標時顯示
+      const hud = document.createElement('div');
+      hud.className = 'enemy-hud';
+      hud.id = `hud-${e.id}`;
+      hud.addEventListener('click', () => hooks.selectTarget(e.id));
+      hud.innerHTML = `
+        <div class="enemy-underfoot-row">
+          <div class="shield-badge" id="eshield-${e.id}">${e.shield}</div>
+          <div class="enemy-hp-mini"><div class="enemy-hp-mini-fill" id="ehp-${e.id}" style="width:100%"></div></div>
+        </div>
+        <div class="enemy-target-meta">
+          <div class="enemy-name-tag">${e.name}</div>
+          <div class="enemy-crystal-badge">💎 ${formatCrystalLabel(e.crystal)}</div>
+          <div class="capture-rate-pill ${e.isBoss ? 'boss-lock' : ''}" id="ecap-${e.id}">
+            ${e.isBoss ? '🚫 BOSS 不可封印' : `🃏 捕獲率 ${calcCaptureRate(e)}%`}
+          </div>
+        </div>
+      `;
+      overlayEl.appendChild(hud);
+
+      // 頭頂 HUD：僅留弱點圖示一排與 Boss 蓄力警告（絕不遮住敵人本體）
+      const hudTop = document.createElement('div');
+      hudTop.className = 'enemy-hud-top';
+      hudTop.id = `hud-top-${e.id}`;
+      hudTop.addEventListener('click', () => hooks.selectTarget(e.id));
+      hudTop.innerHTML = `
+        <div class="boss-charge-badge" id="echarge-${e.id}">${chargeLabel}</div>
+        <div class="weakness-strip">${weakIcons}</div>
+      `;
+      overlayEl.appendChild(hudTop);
+    }
+  });
+
+  rt.currentTargetId = rt.enemyState[0]?.id || 'e1';
+
+  const boss = rt.enemyState.find(e => e.isBoss);
+  if (rt.bossChargeRing) {
+    if (boss) {
+      rt.bossChargeRing.position.set(boss.basePos.x, 0.04, boss.basePos.z);
+      rt.bossChargeRing.scale.set(1.38, 1.38, 1);
+    }
+    rt.bossChargeRing.visible = false;
+  }
+  if (rt.sealGroundRing) rt.sealGroundRing.visible = false;
+  if (typeof hooks.syncBattleTargetMarker === 'function') hooks.syncBattleTargetMarker(0);
+
+  prepareCommandPhase();
+}
+
+// 任務 1.4 / 4D: 統一戰鬥指令派發層 — 收攏本地操作、AI 決策與未來 WebSocket 遠端封包
+
+export function prepareCommandPhase() {
+  rt.isExecuting = false;
+  if (typeof document !== 'undefined' && document.body) document.body.classList.remove('battle-executing');
+  flushPendingQualityDowngrade();
+  document.getElementById('start-turn-btn').disabled = false;
+  document.getElementById('command-drawer').style.display = 'block';
+  document.getElementById('turn-num').innerText = rt.turnNumber;
+  CommandDispatcher.resetTurn(rt.turnNumber);
+  rt.lastSyncedCaptainSealTargetId = null;
+
+  // 任務 2.1.1：組裝回合預設指令前先校正 currentTargetId，避免殘留上一回合已陣亡敵人 ID 導致人寵合擊漏判
+  const validTarget = rt.enemyState.find(e => e.id === rt.currentTargetId && e.hp > 0) || rt.enemyState.find(e => e.hp > 0);
+  if (validTarget) {
+    rt.currentTargetId = validTarget.id;
+  }
+
+  rt.selectableQueue = [];
+  rt.partyState.forEach((p, idx) => {
+    if (p.inParty === false || p.hp <= 0) return;
+    if (!p.isAI) {
+      CommandDispatcher.setBoost(p, 0, 'local');
+      const defaultSkill = p.skills[0];
+      if (p.hasPet && p.pet.hp > 0) {
+        p.plannedActions = [{ actor: p, isPet: false }];
+        p.pet.plannedAction = { actor: p.pet, owner: p, isPet: true };
+        CommandDispatcher.submit(p.id, p.plannedActions[0], { skill: defaultSkill, targetId: rt.currentTargetId }, 'local');
+        CommandDispatcher.submit(p.id, p.pet.plannedAction, { skill: p.pet.skills[1], targetId: rt.currentTargetId }, 'local');
+        rt.selectableQueue.push({ rowIdx: idx, unit: p, actionRef: p.plannedActions[0], title: `👑 ${p.name} [主控]` });
+        rt.selectableQueue.push({ rowIdx: idx, unit: p.pet, actionRef: p.pet.plannedAction, title: `🐾 ${p.pet.name} [主控寵物]` });
+      } else {
+        p.plannedActions = [{ actor: p, isPet: false }, { actor: p, isPet: false }];
+        CommandDispatcher.submit(p.id, p.plannedActions[0], { skill: defaultSkill, targetId: rt.currentTargetId }, 'local');
+        CommandDispatcher.submit(p.id, p.plannedActions[1], { skill: p.skills[1], targetId: rt.currentTargetId }, 'local');
+        rt.selectableQueue.push({ rowIdx: idx, unit: p, actionRef: p.plannedActions[0], title: `👑 ${p.name} [第 1 動]` });
+        rt.selectableQueue.push({ rowIdx: idx, unit: p, actionRef: p.plannedActions[1], title: `👑 ${p.name} [第 2 動・收寵]` });
+      }
+    } else {
+      decideAITeammateAction(p);
+      if (p.aiQuote && p.mesh) spawnSpeechBubble(p.mesh.position, p.aiQuote, idx * 200);
+    }
+  });
+
+  rt.currentSelectIdx = 0;
+  hooks.renderPartyPanel();
+  hooks.renderCommandDrawer();
+  hooks.renderTurnOrderTrack();
+}
+
+
+export const sleep = (ms) => new Promise(r => setTimeout(r, ms / rt.speedMult));
+
+export async function executeTurn() {
+  if (rt.isExecuting) return;
+  if (typeof hooks.closeBattleOrdersMenu === 'function') hooks.closeBattleOrdersMenu();
+  if (typeof hooks.closeMobilePartyCard === 'function') hooks.closeMobilePartyCard();
+  if (typeof hooks.closeCommandPopovers === 'function') hooks.closeCommandPopovers();
+  if (typeof document !== 'undefined' && document.body) document.body.classList.add('battle-executing');
+  soundFX.play('ui');
+  rt.isExecuting = true;
+  gameState.stats.totalTurns += 1;
+  document.getElementById('start-turn-btn').disabled = true;
+  document.getElementById('command-drawer').style.display = 'none';
+
+  // 透過 CommandDispatcher 統一組裝並依敏捷排序本回合行動佇列
+  const actionQueue = CommandDispatcher.buildTurnQueue(rt.partyState, rt.enemyState);
+
+  // 任務 2.6.3: 回合開始即刻生效防禦姿態（確保先手高速敵人攻擊也套用 2/3 減傷）
+  rt.partyState.forEach(p => {
+    if (p.inParty === false) { p.isGuarding = false; if (p.pet) p.pet.isGuarding = false; return; }
+    p.isGuarding = Boolean(p.hp > 0 && p.plannedActions?.some(a => a.skill?.isGuard || a.skill?.type === 'guard'));
+    if (p.hasPet && p.pet) {
+      p.pet.isGuarding = Boolean(p.pet.hp > 0 && (p.pet.plannedAction?.skill?.isGuard || p.pet.plannedAction?.skill?.type === 'guard'));
+    }
+  });
+
+  for (const act of actionQueue) {
+    if (act.actor.hp <= 0) continue;
+    if (rt.enemyState.every(e => e.hp <= 0)) break;
+
+    hooks.renderTurnOrderTrack(act.actor.id);
+    if (act.isEnemy) {
+      await runEnemyAction(act.actor);
+    } else {
+      await runPlayerOrPetAction(act);
+    }
+    hooks.renderPartyPanel();
+    await sleep(280);
+  }
+
+  // 回合結束：破防復原、BP 恢復 (單人二動回 2 BP，帶寵回 1 BP)
+  const rCombat = GAME_RULES.combat;
+  rt.enemyState.forEach(e => {
+    if (e.hp > 0 && e.broken) {
+      e.broken = false;
+      e.shield = e.maxShield;
+    }
+  });
+  rt.partyState.forEach(p => {
+    p.isGuarding = false;
+    if (p.pet) p.pet.isGuarding = false;
+    if (p.inParty !== false && p.hp > 0) {
+      p.bp = Math.min(rCombat.maxBp, p.bp + (p.hasPet ? rCombat.bpGainWithPet : rCombat.bpGainSolo));
+    }
+  });
+
+  // Sprint 4 (Step 1): 回合末異常狀態結算（劇毒扣最大 HP 比例 ＋ 倒數遞減）
+  const partyAllUnits = [];
+  rt.partyState.forEach(p => {
+    if (p.inParty === false) return;
+    partyAllUnits.push(p);
+    if (p.hasPet && p.pet) partyAllUnits.push(p.pet);
+  });
+  for (const unit of partyAllUnits) {
+    if (!unit || unit.hp <= 0) continue;
+    const st = ensureStatuses(unit);
+    if (st.poison > 0) {
+      const poisonDmg = Math.max(1, Math.round(unit.maxHp * rCombat.poisonMaxHpRatio));
+      unit.hp = Math.max(1, unit.hp - poisonDmg);
+      if (unit.mesh) {
+        rt.vfxEngine.spawn('status_poison', unit.mesh.position, { scale: 1.8, silent: true, yOffset: 0.9 });
+        hooks.spawnDamagePopup(unit.mesh.position, `🟣 劇毒 -${poisonDmg}`, 'poison-txt');
+      }
+      st.poison = Math.max(0, st.poison - 1);
+      await sleep(220);
+    }
+    if (st.petrify > 0) st.petrify = Math.max(0, st.petrify - 1);
+    if (st.confuse > 0) st.confuse = Math.max(0, st.confuse - 1);
+  }
+  hooks.renderPartyPanel();
+
+  // Sprint 1A + Sprint 4(Step 2): BOSS 蓄力狂暴判定 (沙魔 BOSS 與暗黑法老 BOSS 支援兩段蓄力與召喚侍從)
+  const boss = rt.enemyState.find(e => e.isBoss && e.hp > 0);
+  if (boss && !boss.broken && !boss.charging) {
+    const hpTrigger = !gameState.bossFirstEnrageDone && (boss.hp / boss.maxHp <= rCombat.bossChargeHpRatio);
+    const turnTrigger = (rt.turnNumber % rCombat.bossChargeTurnInterval === 0);
+    if (hpTrigger || turnTrigger) {
+      boss.charging = true;
+      if (hpTrigger) gameState.bossFirstEnrageDone = true;
+      // 蓄力期間調整護盾上限，確保 4 人小隊能在 1 回合內集火破防打斷
+      boss.shield = Math.max(1, Math.min(boss.shield, rCombat.bossChargeShieldCap));
+      // 若為地下遺跡暗黑法老 (e6)，進入蓄力時額外復甦 1 名倒下的護衛幽靈／石魔像
+      let summonMsg = '';
+      if (boss.spriteId === 'e6') {
+        const fallenMinion = rt.enemyState.find(e => !e.isBoss && e.hp <= 0 && !e.captured);
+        if (fallenMinion) {
+          fallenMinion.hp = Math.round(fallenMinion.maxHp * 0.55);
+          fallenMinion.shield = fallenMinion.maxShield;
+          fallenMinion.broken = false;
+          if (fallenMinion.mesh) fallenMinion.mesh.visible = true;
+          rt.vfxEngine.spawn('seal_card', fallenMinion.mesh.position, { scale: 2.4, lightColor: '#e040fb', silent: true, yOffset: 1.0 });
+          hooks.spawnDamagePopup(fallenMinion.mesh.position, '👻 亡靈復甦！', 'confuse-txt');
+          summonMsg = ` 並復甦了【${fallenMinion.name}】！`;
+        }
+      }
+
+      const ultName = boss.spriteId === 'e6' ? '【暗黑法老滅世咒】' : '【毀滅沙暴】';
+      rt.vfxEngine.spawn('flame_slash', boss.mesh.position, {
+        scale: 3.1,
+        lightColor: boss.spriteId === 'e6' ? '#e040fb' : '#ff1744',
+        silent: true,
+        yOffset: 1.2
+      });
+      hooks.spawnDamagePopup(boss.mesh.position, boss.spriteId === 'e6' ? '⚠️ 法老滅世蓄力！' : '⚠️ 沙塵毀滅蓄力！', 'break-txt');
+      hooks.showBanner(`⚠️ 警告！${boss.name} 開始蓄力${ultName}${summonMsg}請於本回合內破盾打斷！`);
+      await sleep(750);
+    }
+  }
+
+  rt.desiredCamPos.copy(getBattleBaseCamPos());
+  rt.desiredCamLook.copy(TARGET_CAM_LOOK);
+
+  if (rt.enemyState.every(e => e.hp <= 0)) {
+    // 任務 2.2.3 + Sprint 3/4: 戰後結算戰績、雙 BOSS 討伐紀錄、金幣、EXP、圖鑑與忠誠度
+    gameState.stats.wins += 1;
+    rt.enemyState.forEach(e => {
+      if (!e.captured) recordBestiary(e.spriteId || e.templateKey || e.id, 'defeated');
+      const bossKey = e.spriteId || e.templateKey || e.id;
+      if (e.isBoss && Object.prototype.hasOwnProperty.call(gameState.defeatedBosses, bossKey)) {
+        gameState.defeatedBosses[bossKey] = true;
+      }
+    });
+    const p1 = rt.partyState[0];
+    if (p1 && p1.hasPet && p1.pet && p1.pet.hp > 0) {
+      p1.pet.loyalty = Math.min(
+        GAME_RULES.loyalty.max,
+        (p1.pet.loyalty ?? GAME_RULES.loyalty.max) + GAME_RULES.loyalty.victoryGain
+      );
+    }
+
+    const totalGold = rt.enemyState.reduce((sum, e) => sum + (e.goldReward || 50), 0);
+    const totalExp = rt.enemyState.reduce((sum, e) => sum + (e.expReward || 40), 0);
+    gameState.gold += totalGold;
+    const levelUpNames = grantBattleExpToParty(totalExp);
+    hooks.renderPartyPanel();
+
+    soundFX.play(levelUpNames.length > 0 ? 'camp_rest' : 'heal');
+    const lvText = levelUpNames.length > 0 ? ` ｜ ⬆️ 升級：${levelUpNames.join('、')}！` : '';
+    hooks.showBanner(`🎉 戰鬥勝利！獲得 💰 $${totalGold}、⭐ ${totalExp} EXP${lvText}`);
+    setTimeout(() => returnToOverworld(true, false), 1900);
+    return;
+  }
+
+  if (rt.partyState.every(p => p.hp <= 0)) {
+    hooks.showBanner('💫 小隊全滅！即將傳送回沙漠營火免費恢復 HP...');
+    setTimeout(() => returnToOverworld(false, true), 1500);
+    return;
+  }
+
+  rt.turnNumber++;
+  prepareCommandPhase();
+}
+// Sprint 3: 簡化等級／EXP 系統結算函式 (統一讀取 GAME_RULES.exp 升級曲線參數)
+export function applyExpToUnit(unit, expGain) {
+  if (!unit) return false;
+  const rExp = GAME_RULES.exp;
+  unit.lv = unit.lv || 1;
+  unit.exp = (unit.exp || 0) + expGain;
+  unit.nextExp = unit.nextExp || 100;
+  unit.atkMult = unit.atkMult || 1.0;
+
+  let leveledUp = false;
+  while (unit.lv < rExp.maxLevel && unit.exp >= unit.nextExp) {
+    unit.exp -= unit.nextExp;
+    unit.lv += 1;
+    unit.nextExp = Math.round(unit.nextExp * rExp.nextExpGrowth);
+    unit.maxHp = Math.round(unit.maxHp * rExp.hpGrowth);
+    unit.maxMp = Math.round(unit.maxMp * rExp.mpGrowth);
+    unit.hp = unit.maxHp;
+    unit.mp = unit.maxMp;
+    unit.atkMult = Number((unit.atkMult + rExp.atkMultStep).toFixed(2));
+    unit.agi = (unit.agi || 90) + rExp.agiStep;
+    // 任務 3.3.1：主角升級時獲得 +1 可分配能力點數
+    if (unit.id === 'p1' && !unit.isAI) {
+      hooks.ensurePlayerStatState(unit);
+      unit.statPoints += 1;
+    }
+    leveledUp = true;
+  }
+  return leveledUp;
+}
+
+export function grantBattleExpToParty(expGain) {
+  const leveled = [];
+  rt.partyState.forEach(p => {
+    if (p.inParty === false) return;
+    if (p.hp > 0 && applyExpToUnit(p, expGain)) {
+      leveled.push(`${p.name.slice(0, 2)}(Lv.${p.lv})`);
+      if (p.mesh) hooks.spawnDamagePopup(p.mesh.position, `⬆️ LEVEL UP! Lv.${p.lv}`, 'seal-txt');
+    }
+    if (p.hasPet && p.pet && p.pet.hp > 0 && applyExpToUnit(p.pet, expGain)) {
+      leveled.push(`${p.pet.name}(Lv.${p.pet.lv})`);
+      if (p.pet.mesh) hooks.spawnDamagePopup(p.pet.mesh.position, `⬆️ 寵物升級 Lv.${p.pet.lv}`, 'seal-txt');
+    }
+  });
+  // 同步隊長出戰寵物最新等級、血魔與忠誠度回背包
+  syncActivePetToBag();
+  if (typeof hooks.syncPlayerStatBadge === 'function') hooks.syncPlayerStatBadge();
+  return leveled;
+}
+
+// Sprint 1B: 精靈盟約封印卡投擲與收服演出
+// ============================================================================
+// 任務 3.13B：行動單位平滑出列至舞台中央與技能橫幅演出
+// ============================================================================
+export function showBattleSkillBanner(text) {
+  const el = typeof document !== 'undefined' ? document.getElementById('battle-skill-banner') : null;
+  if (!el) return;
+  el.textContent = text || '';
+  el.classList.toggle('visible', Boolean(text));
+}
+
+export function hideBattleSkillBanner() {
+  const el = typeof document !== 'undefined' ? document.getElementById('battle-skill-banner') : null;
+  if (!el) return;
+  el.classList.remove('visible');
+}
+
+export function getCenterStageCastPos(targetUnit = null) {
+  const pos = BATTLE_CENTER_STAGE_POS.clone();
+  if (targetUnit && targetUnit.basePos) {
+    pos.z = Math.max(-0.65, Math.min(0.55, targetUnit.basePos.z * 0.32));
+  }
+  return pos;
+}
+
+export function moveUnitToStagePos(unit, targetPos, durationMs = 210) {
+  return new Promise((resolve) => {
+    if (!unit || !unit.mesh || !targetPos) {
+      resolve();
+      return;
+    }
+    const startPos = unit.mesh.position.clone();
+    const scaledMs = Math.max(60, durationMs / Math.max(0.5, typeof rt.speedMult === 'number' ? rt.speedMult : 1));
+    const startTime = performance.now();
+    if (unit.animator && typeof unit.animator.playState === 'function') {
+      unit.animator.playState('walk');
+    }
+    const step = (now) => {
+      const t = Math.min(1, (now - startTime) / scaledMs);
+      const ease = 1 - Math.pow(1 - t, 3);
+      unit.mesh.position.lerpVectors(startPos, targetPos, ease);
+      unit.mesh.position.y = Math.sin(t * Math.PI) * 0.14;
+      if (t < 1) {
+        requestAnimationFrame(step);
+      } else {
+        unit.mesh.position.copy(targetPos);
+        unit.mesh.position.y = targetPos.y || 0;
+        resolve();
+      }
+    };
+    requestAnimationFrame(step);
+  });
+}
+export async function runSealCardAction(act) {
+  const actor = act.actor;
+  if (gameState.sealCards <= 0) {
+    hooks.showBanner('🃏 封印卡數量不足！');
+    await sleep(400);
+    return;
+  }
+  if (!hooks.canCarryMorePets()) {
+    soundFX.play('seal_fail');
+    hooks.showBanner(`🐾 五行寵物位已滿（${hooks.MAX_CARRIED_PETS}/${hooks.MAX_CARRIED_PETS}），請先到營火放生閒置寵物再收服！`);
+    await sleep(450);
+    return;
+  }
+
+  let target = rt.enemyState.find(e => e.id === act.targetId && e.hp > 0);
+  if (!target || target.isBoss) {
+    target = rt.enemyState.find(e => e.hp > 0 && !e.isBoss);
+  }
+  if (!target) {
+    soundFX.play('seal_fail');
+    hooks.showBanner('🚫 場上沒有可封印的目標魔物！');
+    await sleep(450);
+    return;
+  }
+
+  gameState.sealCards--;
+  const rate = calcCaptureRate(target);
+  const origPos = actor.basePos.clone();
+  const centerPos = getCenterStageCastPos(target);
+  await moveUnitToStagePos(actor, centerPos, 200);
+  showBattleSkillBanner('投擲封印卡');
+  if (actor.animator) actor.animator.playState('attack');
+  hooks.showBanner(`🃏 ${actor.name} 投出【精靈盟約封印卡】！（捕獲成功率 ${rate}%）`);
+
+  rt.desiredCamPos.set(target.basePos.x + 2.5, 4.0, target.basePos.z + 8.0);
+  rt.desiredCamLook.copy(target.basePos).add(new THREE.Vector3(0, 0.9, 0));
+
+  if (rt.sealGroundRing) {
+    rt.sealGroundRing.position.set(target.basePos.x, 0.05, target.basePos.z);
+    rt.sealGroundRing.visible = true;
+  }
+  rt.vfxEngine.spawn('seal_card', target.mesh.position, {
+    startPos: actor.mesh.position,
+    yOffset: target.scale * 0.5
+  });
+  await sleep(460);
+
+  // 經典封印 3 次跳動判定
+  for (let i = 1; i <= 3; i++) {
+    soundFX.play('seal_tick');
+    target.mesh.scale.setScalar(0.85);
+    await sleep(160);
+    target.mesh.scale.setScalar(1.0);
+    await sleep(180);
+  }
+
+  const success = (Math.random() * 100) < rate;
+  if (success) {
+    soundFX.play('seal_success');
+    const key = target.templateKey || target.spriteId || 'e2';
+    const tpl = CAPTURED_MONSTER_TEMPLATES[key] || CAPTURED_MONSTER_TEMPLATES.e2;
+    const newPet = JSON.parse(JSON.stringify(tpl));
+
+    // Sprint 4 (Step 3): 允許保留同種魔物多隻獨立個體 (可於營火放生換金幣)
+    const sameSpeciesCount = gameState.capturedPets.filter(cp => cp.sourceUnitId === key).length;
+    newPet.id = `cap_${key}_${++gameState.petUidCounter}`;
+    if (sameSpeciesCount > 0) {
+      newPet.name = `${tpl.name} #${sameSpeciesCount + 1}`;
+    }
+    newPet.loyalty = tpl.loyalty ?? 72;
+    gameState.capturedPets.push(newPet);
+    recordBestiary(key, 'captured');
+
+    target.hp = 0;
+    target.captured = true;
+    rt.vfxEngine.spawn('heal', target.mesh.position, { scale: 3.0, lightColor: '#ffd54f', silent: true, yOffset: 1.0 });
+    hooks.spawnDamagePopup(target.mesh.position, '✨ 收服成功！', 'seal-txt');
+    hooks.showBanner(`🎉 成功收服【${newPet.name}】（初始忠誠度 ${newPet.loyalty}）！已寫入魔物圖鑑與寵物背包！`);
+    await sleep(720);
+  } else {
+    soundFX.play('seal_fail');
+    hooks.spawnDamagePopup(target.mesh.position, '💨 掙脫封印！', 'break-txt');
+    hooks.showBanner(`💨 ${target.name} 掙脫了封印卡！試著削低血量並 Break 破防再抓！`);
+    await sleep(560);
+  }
+
+  hideBattleSkillBanner();
+  if (rt.sealGroundRing) rt.sealGroundRing.visible = false;
+  await moveUnitToStagePos(actor, origPos, 190);
+  if (actor.animator) actor.animator.playState('idle');
+  actor.mesh.position.copy(origPos);
+  rt.desiredCamPos.copy(getBattleBaseCamPos());
+  rt.desiredCamLook.copy(TARGET_CAM_LOOK);
+}
+
+// 任務 2.6.2: 攻擊友軍行動（安全輕擊，可立即打醒混亂狀態）
+export async function runAllyAttackAction(act) {
+  const actor = act.unit;
+  const ally = hooks.findPartyUnitById(act.targetId);
+  if (!ally || ally.hp <= 0) {
+    hooks.showBanner(`⚔️ ${actor.name} 的友軍目標已無法選取，行動取消。`);
+    return;
+  }
+
+  const origPos = actor.basePos ? actor.basePos.clone() : null;
+  if (actor.mesh) actor.mesh.position.x -= 0.6;
+  if (actor.animator) actor.animator.playState('attack');
+  await sleep(160);
+
+  const rCombat = GAME_RULES.combat;
+  const rawTap = Math.max(1, Math.floor(rCombat.baseDmgMin * 0.25));
+  const dmg = ally.hp > 1 ? Math.min(ally.hp - 1, rawTap) : 0;
+  ally.hp = Math.max(1, ally.hp - dmg);
+
+  if (typeof soundFX !== 'undefined' && soundFX.play) soundFX.play('hit');
+  if (ally.mesh && typeof rt.vfxEngine !== 'undefined' && rt.vfxEngine.spawn) {
+    rt.vfxEngine.spawn('slash_combo', ally.mesh.position, { scale: 1.4, silent: true, noDarkCast: true, yOffset: 0.7 });
+  }
+
+  const allySt = ensureStatuses(ally);
+  if (allySt.confuse > 0) {
+    allySt.confuse = 0;
+    if (typeof soundFX !== 'undefined' && soundFX.play) soundFX.play('status_cure');
+    if (ally.mesh && typeof hooks.spawnDamagePopup === 'function') {
+      hooks.spawnDamagePopup(ally.mesh.position, `💡 打醒混亂! (-${dmg})`, 'heal');
+    }
+    hooks.showBanner(`⚔️ ${actor.name} 輕擊【${ally.name}】(-${dmg} HP)，成功打醒混亂狀態！`);
+  } else {
+    if (ally.mesh && typeof hooks.spawnDamagePopup === 'function') {
+      hooks.spawnDamagePopup(ally.mesh.position, `-${dmg}`, 'normal');
+    }
+    hooks.showBanner(`⚔️ ${actor.name} 輕擊友軍【${ally.name}】，造成 ${dmg} 點輕微傷害！`);
+  }
+
+  hooks.renderPartyPanel();
+  await sleep(320);
+  if (actor.animator) actor.animator.playState('idle');
+  if (actor.mesh && origPos) actor.mesh.position.copy(origPos);
+}
+
+export async function runBattleItemAction(act) {
+  const actor = act.actor;
+  const itemId = act.skill.itemId;
+  const def = ITEM_CATALOG[itemId];
+  if (!def || (gameState.inventory[itemId] || 0) <= 0) {
+    hooks.showBanner(`🎒 【${def ? def.name : '道具'}】庫存不足，行動取消！`);
+    await sleep(420);
+    return;
+  }
+
+  const target = hooks.findPartyUnitById(act.allyTargetId || gameState.itemTargetId);
+  if (!target) return;
+
+  gameState.inventory[itemId]--;
+  gameState.stats.itemsUsed += 1;
+  const origPos = actor.basePos.clone();
+  const centerPos = getCenterStageCastPos(null);
+  await moveUnitToStagePos(actor, centerPos, 190);
+  showBattleSkillBanner(def.name);
+  if (actor.animator) actor.animator.playState('attack');
+
+  if (itemId === 'potion') {
+    soundFX.play('item_use');
+    if (target.hp <= 0) {
+      const revHp = Math.round(target.maxHp * 0.30);
+      target.hp = revHp;
+      clearUnitStatuses(target);
+      if (target.mesh) target.mesh.visible = true;
+      rt.vfxEngine.spawn('heal', target.mesh.position, { scale: 2.6, lightColor: '#ff8a80', silent: true, yOffset: 1.0 });
+      hooks.spawnDamagePopup(target.mesh.position, `✨ 復活 +${revHp}`, 'heal');
+      hooks.showBanner(`🧪 ${actor.name} 使用【生命藥水】成功復活倒地的 ${target.name}（+${revHp} HP）！`);
+    } else {
+      const healAmt = Math.min(600, target.maxHp - target.hp);
+      target.hp = Math.min(target.maxHp, target.hp + 600);
+      rt.vfxEngine.spawn('heal', target.mesh.position, { scale: 2.3, silent: true, yOffset: 1.0 });
+      hooks.spawnDamagePopup(target.mesh.position, `+${healAmt || 600} HP`, 'heal');
+      hooks.showBanner(`🧪 ${actor.name} 對 ${target.name} 使用【生命藥水】恢復 600 HP！`);
+    }
+  } else if (itemId === 'bread') {
+    soundFX.play('item_use');
+    if (target.hp <= 0) {
+      hooks.showBanner(`🥖 ${target.name} 已倒地，無法食用【旅人麵包】！`);
+    } else {
+      const mpGain = Math.min(120, target.maxMp - target.mp);
+      target.mp = Math.min(target.maxMp, target.mp + 120);
+      rt.vfxEngine.spawn('heal', target.mesh.position, { scale: 2.2, lightColor: '#4fc3f7', silent: true, yOffset: 1.0 });
+      hooks.spawnDamagePopup(target.mesh.position, `+${mpGain || 120} MP`, 'crystal-up');
+      hooks.showBanner(`🥖 ${actor.name} 遞出【旅人麵包】，為 ${target.name} 恢復 120 MP！`);
+    }
+  } else if (itemId === 'herb') {
+    soundFX.play('status_cure');
+    clearUnitStatuses(target);
+    if (target.hp > 0) {
+      target.hp = Math.min(target.maxHp, target.hp + 120);
+    }
+    rt.vfxEngine.spawn('heal', target.mesh.position, { scale: 2.3, lightColor: '#b9f6ca', silent: true, yOffset: 1.0 });
+    hooks.spawnDamagePopup(target.mesh.position, '🌿 異常淨化 +120', 'heal');
+    hooks.showBanner(`🌿 ${actor.name} 使用【萬能淨化草】解除 ${target.name} 所有異常狀態！`);
+  }
+
+  await sleep(520);
+  hideBattleSkillBanner();
+  await moveUnitToStagePos(actor, origPos, 180);
+  if (actor.animator) actor.animator.playState('idle');
+  actor.mesh.position.copy(origPos);
+}
+
+export async function runPlayerOrPetAction(act) {
+  const actor = act.actor;
+  const skill = act.skill;
+  const boost = act.boostLv || 0;
+  const rCombat = GAME_RULES.combat;
+  const rLoyalty = GAME_RULES.loyalty;
+
+  // Sprint 4 (Step 1): 行動前檢查石化與混亂異常狀態
+  const st = ensureStatuses(actor);
+  if (st.petrify > 0) {
+    hooks.showBanner(`🪨 ${actor.name} 處於石化狀態，本回合無法行動！`);
+    if (actor.mesh) hooks.spawnDamagePopup(actor.mesh.position, '🪨 石化定身', 'petrify-txt');
+    await sleep(450);
+    return;
+  }
+
+  if (st.confuse > 0 && Math.random() < rCombat.confuseSelfActChance) {
+    const pool = [
+      ...rt.enemyState.filter(e => e.hp > 0).map(e => ({ unit: e, isEnemy: true })),
+      ...rt.partyState.filter(p => p.inParty !== false && p.hp > 0 && p.id !== actor.id).map(p => ({ unit: p, isEnemy: false }))
+    ];
+    if (pool.length > 0) {
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      hooks.showBanner(`😵 ${actor.name} 陷入混亂失控，胡亂揮擊【${pick.unit.name}】！`);
+      const origPos = actor.basePos.clone();
+      actor.mesh.position.x -= 0.85;
+      if (actor.animator) actor.animator.playState('attack');
+      await sleep(160);
+      const dmg = Math.floor((rCombat.confuseBaseDmgMin + Math.random() * rCombat.confuseBaseDmgRand) * (actor.atkMult || 1.0));
+      pick.unit.hp = Math.max(0, pick.unit.hp - dmg);
+      rt.vfxEngine.spawn('status_confuse', pick.unit.mesh.position, { scale: 2.0, yOffset: 0.9 });
+      hooks.spawnDamagePopup(pick.unit.mesh.position, `😵 -${dmg}`, 'confuse-txt');
+      await sleep(360);
+      if (actor.animator) actor.animator.playState('idle');
+      actor.mesh.position.copy(origPos);
+      return;
+    }
+  }
+
+  // Sprint 4 (Step 3): 寵物「叛逆暴走 (低忠誠度不聽指令)」機制
+  if (act.isPet && (actor.loyalty ?? rLoyalty.max) < rLoyalty.nonoThreshold && Math.random() < rLoyalty.nonoTriggerChance) {
+    const aliveEnemies = rt.enemyState.filter(e => e.hp > 0);
+    if (aliveEnemies.length > 0) {
+      const randTarget = aliveEnemies[Math.floor(Math.random() * aliveEnemies.length)];
+      if (actor.mesh) spawnSpeechBubble(actor.mesh.position, '「💢 叛逆暴走！才不聽指令！」', 0);
+      hooks.showBanner(`💢 【叛逆暴走！】${actor.name} 不理會指令，狂暴衝向【${randTarget.name}】！`);
+      const origPos = actor.basePos.clone();
+      actor.mesh.position.x -= 1.45;
+      if (actor.animator) actor.animator.playState('attack');
+      await sleep(170);
+
+      const atkCrystal = actor.crystal || act.owner?.crystalId;
+      const crystalMult = calcCrystalMultiplier(atkCrystal, randTarget.crystal);
+      const breakMult = randTarget.broken ? rCombat.breakMult : 1.0;
+      const rawDmg = Math.floor(
+        (rLoyalty.nonoBaseDmgMin + Math.random() * rLoyalty.nonoBaseDmgRand) *
+        rLoyalty.nonoDamageMult * (actor.atkMult || 1.0) * crystalMult * breakMult
+      );
+      randTarget.hp = Math.max(0, randTarget.hp - rawDmg);
+
+      rt.vfxEngine.spawn('qiankun', randTarget.mesh.position, { scale: 2.5, noDarkCast: true, yOffset: randTarget.scale * 0.5 });
+      hooks.spawnDamagePopup(randTarget.mesh.position, `💢 叛逆暴走! ${rawDmg}`, 'nono-txt');
+
+      if (!randTarget.broken) {
+        randTarget.shield = Math.max(0, randTarget.shield - 1);
+        if (randTarget.shield === 0) {
+          randTarget.broken = true;
+          if (randTarget.charging) randTarget.charging = false;
+          rt.vfxEngine.spawn('break_shatter', randTarget.mesh.position, { yOffset: randTarget.scale * 0.55 });
+          hooks.spawnDamagePopup(randTarget.mesh.position, '💥 叛逆暴走 破防!', 'break-txt');
+        }
+      }
+      await sleep(460);
+      if (actor.animator) actor.animator.playState('idle');
+      actor.mesh.position.copy(origPos);
+      return;
+    }
+  }
+
+  if (skill.isItem) {
+    await runBattleItemAction(act);
+    return;
+  }
+
+  if (skill.isSeal) {
+    await runSealCardAction(act);
+    return;
+  }
+
+  if (skill.isAllyAttack) {
+    await runAllyAttackAction(act);
+    return;
+  }
+
+  if (actor.mp < skill.mp) {
+    hooks.showBanner(`${actor.name} MP 不足，改為基礎攻擊！`);
+  } else {
+    actor.mp -= skill.mp;
+  }
+
+  // 補血魔法演出（任務 3.13B：出列至舞台中央詠唱，全隊升起像素光柱後歸位）
+  if (skill.type === 'heal') {
+    const origHealPos = actor.basePos.clone();
+    try {
+      await moveUnitToStagePos(actor, getCenterStageCastPos(null), 200);
+      showBattleSkillBanner(skill.name);
+      hooks.showBanner(`✨ ${actor.name} 詠唱【${skill.name}】！`);
+      if (actor.animator) actor.animator.playState('attack');
+      rt.partyState.forEach((p, idx) => {
+        if (p.inParty !== false && p.hp > 0) {
+          const healAmt = Math.floor(rCombat.healBase * (1 + boost * rCombat.healBoostStep));
+          p.hp = Math.min(p.maxHp, p.hp + healAmt);
+          rt.vfxEngine.spawn('heal', p.mesh.position, { silent: idx > 0, yOffset: 1.0 });
+          hooks.spawnDamagePopup(p.mesh.position, `+${healAmt}`, 'heal');
+          if (p.hasPet && p.pet.hp > 0) {
+            p.pet.hp = Math.min(p.pet.maxHp, p.pet.hp + Math.floor(healAmt * rCombat.healPetRatio));
+            rt.vfxEngine.spawn('heal', p.pet.mesh.position, { silent: true, scale: 1.9, yOffset: 0.9 });
+          }
+        }
+      });
+      await sleep(620);
+    } finally {
+      hideBattleSkillBanner();
+      await moveUnitToStagePos(actor, origHealPos, 190);
+      if (actor.animator) actor.animator.playState('idle');
+      actor.mesh.position.copy(origHealPos);
+    }
+    return;
+  }
+
+  if (skill.isGuard || skill.type === 'guard') {
+    actor.isGuarding = true;
+    let bpMsg = '';
+    if (!act.isPet) {
+      const beforeBp = actor.bp || 0;
+      actor.bp = Math.min(rCombat.maxBp, beforeBp + 1);
+      const gainedBp = actor.bp - beforeBp;
+      bpMsg = gainedBp > 0 ? ` 並額外回復 +${gainedBp} BP！` : '（BP 已滿）！';
+    }
+    if (typeof soundFX !== 'undefined' && soundFX.play) soundFX.play('boost');
+    if (actor.mesh) {
+      rt.vfxEngine.spawn('heal', actor.mesh.position, { lightColor: '#80deea', scale: 1.9, silent: true, yOffset: 0.85 });
+      hooks.spawnDamagePopup(actor.mesh.position, act.isPet ? '🛡️ 防禦 2/3' : '🛡️ 防禦 +1 BP', 'crystal-up');
+    }
+    hooks.showBanner(`🛡️ ${actor.name} 進入【${skill.name}】，本回合承受傷害減為 2/3${bpMsg}`);
+    await sleep(420);
+    return;
+  }
+
+  if (skill.type === 'buff') {
+    hooks.showBanner(`🛡️ ${actor.name} 施展【${skill.name}】強化防禦架勢！`);
+    rt.vfxEngine.spawn('heal', actor.mesh.position, { lightColor: '#80deea', scale: 1.9, yOffset: 0.85 });
+    await sleep(450);
+    return;
+  }
+
+  const targets = skill.aoe
+    ? rt.enemyState.filter(e => e.hp > 0)
+    : [rt.enemyState.find(e => e.id === act.targetId && e.hp > 0) || rt.enemyState.find(e => e.hp > 0)].filter(Boolean);
+  if (targets.length === 0) return;
+
+  const isCombo = act.isPet && act.owner && act.owner.plannedActions?.[0]?.targetId === targets[0].id;
+  const boostTag = boost > 0 ? ` [BOOST Lv.${boost}]` : '';
+  const comboTag = isCombo ? ' 🔥【人寵合擊 COMBO!】' : '';
+  hooks.showBanner(`${actor.name} 施展【${skill.name}】${boostTag}${comboTag}`);
+
+  const origPos = actor.basePos.clone();
+  const centerPos = getCenterStageCastPos(targets.length === 1 ? targets[0] : null);
+  try {
+    await moveUnitToStagePos(actor, centerPos, 210);
+    showBattleSkillBanner(skill.name + (boost > 0 ? ` Lv.${boost}` : ''));
+    if (actor.animator) actor.animator.playState('attack');
+    await sleep(130);
+
+  const totalHits = (skill.hits || 1) + ((skill.id === 's_atk' || skill.isBasicAttack) ? boost : 0);
+  const vfxKey = skill.vfx || 'slash_combo';
+
+  for (let h = 0; h < totalHits; h++) {
+    for (let tIdx = 0; tIdx < targets.length; tIdx++) {
+      const target = targets[tIdx];
+      if (target.hp <= 0) continue;
+
+      const isWeak = target.weaknesses.includes(skill.type);
+      const breakMult = target.broken ? rCombat.breakMult : 1.0;
+      const boostMult = 1 + boost * rCombat.boostStepMult;
+      const comboMult = isCombo ? rCombat.comboMult : 1.0;
+      const lvAtkMult = actor.atkMult || 1.0;
+
+      // Sprint 3: 套用 10 點屬性水晶相剋倍率
+      const atkCrystal = act.isPet ? (actor.crystal || act.owner?.crystalId) : actor.crystalId;
+      const crystalMult = calcCrystalMultiplier(atkCrystal, target.crystal);
+
+      const rawDmg = Math.floor(
+        (rCombat.baseDmgMin + Math.random() * rCombat.baseDmgRand) *
+        skill.mult * lvAtkMult * crystalMult * boostMult * breakMult * comboMult *
+        (isWeak ? rCombat.weakMult : 1.0)
+      );
+      target.hp = Math.max(0, target.hp - rawDmg);
+
+      // 呼叫 PixelVFXEngine 渲染對應像素特效＋點光源＋暗場演出，並彈出傷害數字
+      const fxOpts = {
+        silent: tIdx > 0,
+        noDarkCast: tIdx > 0 || h > 0,
+        yOffset: (target.renderScale || target.scale || 1.65) * 0.5
+      };
+      if (vfxKey === 'multishot') fxOpts.startPos = actor.mesh.position;
+      if (vfxKey === 'meteor') fxOpts.startPos = target.mesh.position.clone().add(new THREE.Vector3(2.8, 4.6, 0));
+      rt.vfxEngine.spawn(vfxKey, target.mesh.position, fxOpts);
+      const crystalPct = Math.round((crystalMult - 1) * 100);
+      const hintTh = GAME_RULES.crystal.hintThresholdPct;
+      const crystalHint = crystalPct >= hintTh ? ` 💎+${crystalPct}%` : (crystalPct <= -hintTh ? ` (${crystalPct}%)` : '');
+      hooks.spawnDamagePopup(target.mesh.position, rawDmg + (isWeak ? ' WEAK!' : '') + crystalHint, isWeak ? 'weak' : (crystalPct >= hintTh ? 'crystal-up' : ''));
+
+      // 削減護盾與觸發 Break 破防慢動作推鏡 (Sprint 1A 整合蓄力打斷)
+      if (!target.broken && (isWeak || isCombo)) {
+        const shieldReduce = (isWeak ? 1 : 0) + (isCombo ? 1 : 0);
+        target.shield = Math.max(0, target.shield - shieldReduce);
+
+        if (target.shield === 0) {
+          target.broken = true;
+          const wasCharging = target.charging === true;
+          if (wasCharging) target.charging = false;
+
+          rt.desiredCamPos.set(target.basePos.x + 2.6, 4.1, target.basePos.z + 8.6);
+          rt.desiredCamLook.copy(target.basePos).add(new THREE.Vector3(0, 0.9, 0));
+          rt.vfxEngine.spawn('break_shatter', target.mesh.position, { yOffset: (target.renderScale || target.scale || 1.65) * 0.55 });
+
+          if (wasCharging) {
+            soundFX.play('interrupt');
+            rt.partyState.forEach(m => {
+              if (m.hp > 0) m.bp = Math.min(rCombat.maxBp, m.bp + 1);
+            });
+            hooks.spawnDamagePopup(target.mesh.position, '⚡ 蓄力打斷! 全隊+1BP', 'interrupt-txt');
+            hooks.showBanner(`⚡ 完美打斷！${target.name} 的蓄力大招被強制取消，全隊額外獲得 +1 BP！`);
+            await sleep(560);
+          } else {
+            hooks.spawnDamagePopup(target.mesh.position, '💥 BREAK!', 'break-txt');
+            hooks.showBanner(`💥 BREAK 破防！${target.name} 陷入暈眩，承受傷害翻倍！`);
+            await sleep(420);
+          }
+          rt.desiredCamPos.copy(getBattleBaseCamPos());
+          rt.desiredCamLook.copy(TARGET_CAM_LOOK);
+        }
+      }
+
+      if (targets.length === 1) await sleep(165);
+    }
+    if (targets.length > 1) await sleep(220);
+  }
+
+    await sleep(220);
+  } finally {
+    hideBattleSkillBanner();
+    await moveUnitToStagePos(actor, origPos, 190);
+    if (actor.animator) actor.animator.playState('idle');
+    actor.mesh.position.copy(origPos);
+  }
+}
+
+// 任務 1.2 第 3 步：依據 GAME_DATA.bestiary (或編組覆寫) 的純資料機率表擲骰敵方異常狀態
+export function rollEnemyAilment(enemy) {
+  const srcId = enemy.spriteId || enemy.templateKey || enemy.id;
+  const bestiaryEntry = BESTIARY_CATALOG.find(m => m.id === srcId);
+  const cfg = enemy.ailmentConfig || bestiaryEntry?.ailmentConfig;
+  if (!cfg || !cfg.chance || !Array.isArray(cfg.pool) || cfg.pool.length === 0) return null;
+  if (Math.random() >= cfg.chance) return null;
+
+  const totalWeight = cfg.pool.reduce((sum, item) => sum + (item.weight || 1), 0);
+  let roll = Math.random() * totalWeight;
+  let pickedKey = cfg.pool[0].key;
+  for (const item of cfg.pool) {
+    roll -= (item.weight || 1);
+    if (roll <= 0) {
+      pickedKey = item.key;
+      break;
+    }
+  }
+  return { key: pickedKey, turns: cfg.turns || 2 };
+}
+
+export async function runEnemyAction(enemy) {
+  const rCombat = GAME_RULES.combat;
+  if (enemy.broken) {
+    hooks.showBanner(`💫 ${enemy.name} 處於破防暈眩狀態，本回合無法行動！`);
+    hooks.spawnDamagePopup(enemy.mesh.position, 'BREAK 暈眩', 'break-txt');
+    await sleep(420);
+    return;
+  }
+
+  // Sprint 1A + 任務 2.1.3: 若 BOSS 蓄力未被及時打斷，區分暗黑法老與荒漠沙魔的全體大招文案與點光源色彩
+  if (enemy.charging) {
+    enemy.charging = false;
+    const isPharaoh = enemy.spriteId === 'e6';
+    const ultIcon = isPharaoh ? '🔮' : '🌪️';
+    const ultTitle = isPharaoh ? '【暗黑法老滅世咒】' : '【荒漠毀滅沙暴】';
+    const ultVfxOpts = isPharaoh ? { yOffset: 1.4, lightColor: '#e040fb' } : { yOffset: 1.4 };
+    hooks.showBanner(`${ultIcon} 打斷失敗！${enemy.name} 釋放全體毀滅技${ultTitle}！！`);
+    const origPos = enemy.basePos.clone();
+    enemy.mesh.position.x += 1.5;
+    if (enemy.animator) enemy.animator.playState('attack');
+    triggerDarkStageCast(1350);
+    rt.vfxEngine.spawn('sandstorm_ult', new THREE.Vector3(1.4, 0, 0), ultVfxOpts);
+    await sleep(380);
+
+    rt.partyState.forEach(p => {
+      if (p.inParty === false || p.hp <= 0) return;
+      const hasBuffDef = p.plannedActions?.some(a => a.skill.type === 'buff');
+      const isGuarding = Boolean(p.isGuarding);
+      const isDefending = isGuarding || hasBuffDef;
+      const mult = hasBuffDef ? rCombat.bossUltDefendMult : (isGuarding ? (2 / 3) : 1.0);
+      const defCrystalMult = calcCrystalMultiplier(enemy.crystal, p.crystalId);
+      const dmg = Math.max(1, Math.floor((rCombat.bossUltBaseDmgMin + Math.random() * rCombat.bossUltBaseDmgRand) * mult * defCrystalMult));
+      p.hp = Math.max(1, p.hp - dmg); // 保留至少 1 HP 方便體驗搶救與補血迴圈
+      hooks.spawnDamagePopup(p.mesh.position, `-${dmg}${isGuarding ? ' (🛡️防禦2/3)' : (hasBuffDef ? ' (減傷)' : '')}`, 'break-txt');
+
+      if (p.hasPet && p.pet.hp > 0) {
+        const petGuarding = Boolean(p.pet.isGuarding || p.pet.plannedAction?.skill?.type === 'guard');
+        const petCrystalMult = calcCrystalMultiplier(enemy.crystal, p.pet.crystal || p.crystalId);
+        const petDmg = Math.max(1, Math.floor(
+          (rCombat.bossUltPetBaseDmgMin + Math.random() * rCombat.bossUltPetBaseDmgRand) *
+          (petGuarding ? (2 / 3) : 1.0) * petCrystalMult
+        ));
+        p.pet.hp = Math.max(1, p.pet.hp - petDmg);
+        hooks.spawnDamagePopup(p.pet.mesh.position, `-${petDmg}${petGuarding ? ' (🛡️2/3)' : ''}`, '');
+      }
+    });
+
+    await sleep(620);
+    if (enemy.animator) enemy.animator.playState('idle');
+    enemy.mesh.position.copy(origPos);
+    return;
+  }
+
+  const aliveParty = rt.partyState.filter(p => p.inParty !== false && p.hp > 0);
+  if (aliveParty.length === 0) return;
+  const victimPlayer = aliveParty[Math.floor(Math.random() * aliveParty.length)];
+
+  // 前排寵物卡位擋刀判定
+  let actualVictim = victimPlayer;
+  let guarded = false;
+  if (victimPlayer.hasPet && victimPlayer.pet.hp > 0 && Math.random() < rCombat.petGuardChance) {
+    actualVictim = victimPlayer.pet;
+    guarded = true;
+  }
+
+  hooks.showBanner(`👾 ${enemy.name} 發動荒漠猛襲！${guarded ? `（🐾 ${actualVictim.name} 在前排擋下攻擊！）` : ''}`);
+  const origPos = enemy.basePos.clone();
+  enemy.mesh.position.x += 1.35;
+  if (enemy.animator) enemy.animator.playState('attack');
+  await sleep(220);
+  const defCrystal = guarded ? (actualVictim.crystal || victimPlayer.crystalId) : actualVictim.crystalId;
+  const enemyCrystalMult = calcCrystalMultiplier(enemy.crystal, defCrystal);
+  const victimSt = ensureStatuses(actualVictim);
+  const petrifyDefMult = victimSt.petrify > 0 ? rCombat.petrifyPhysDefMult : 1.0;
+  const rawEnemyDmg = Math.floor((rCombat.enemyBaseDmgMin + Math.random() * rCombat.enemyBaseDmgRand) * enemyCrystalMult * petrifyDefMult);
+  const dmg = applyGuardDamageReduction(rawEnemyDmg, actualVictim);
+  actualVictim.hp = Math.max(0, actualVictim.hp - dmg);
+  const guardTag = actualVictim.isGuarding ? ' (🛡️防禦2/3)' : '';
+  hooks.spawnDamagePopup(actualVictim.mesh.position, `-${dmg}${guardTag}${petrifyDefMult < 1 ? ' (石化減傷)' : ''}`, '');
+
+  // 任務 1.2 第 3 步：改讀 GAME_DATA.bestiary 內的 ailmentConfig 純資料設定
+  if (actualVictim.hp > 0) {
+    const inflict = rollEnemyAilment(enemy);
+    if (inflict && STATUS_META[inflict.key]) {
+      victimSt[inflict.key] = inflict.turns;
+      const meta = STATUS_META[inflict.key];
+      rt.vfxEngine.spawn(meta.vfx, actualVictim.mesh.position, { scale: 2.1, yOffset: 0.95 });
+      hooks.spawnDamagePopup(actualVictim.mesh.position, `⚠️ ${meta.label}!`, `${inflict.key}-txt`);
+      hooks.showBanner(`⚠️ ${actualVictim.name} 陷入了【${meta.label}（${inflict.turns} 回合）】異常狀態！`);
+      await sleep(340);
+    }
+  }
+
+  await sleep(290);
+  if (enemy.animator) enemy.animator.playState('idle');
+  enemy.mesh.position.copy(origPos);
+}
+
+
+export function resetBattle() {
+  rt.turnNumber = 1;
+  gameState.bossFirstEnrageDone = false;
+  rt.desiredCamPos.copy(getBattleBaseCamPos());
+  rt.desiredCamLook.copy(TARGET_CAM_LOOK);
+  startBattleEncounter(gameState.activeFormationKey || 'boss_sand', false);
+  hooks.showBanner('戰鬥已重置！留意敵我 10 點屬性水晶相剋與 BOSS 蓄力破盾打斷！');
+}
+
+// 任務 1.5：項目 1 自動化回歸檢查工具 (Smoke Test — 可於 Console 呼叫 runSmokeTest())

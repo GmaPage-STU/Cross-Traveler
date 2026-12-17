@@ -1,0 +1,441 @@
+import { GAME_DATA, CRYSTAL_CATALOG, CRYSTAL_COUNTERS, STATUS_META, BESTIARY_CATALOG } from './gameData.js';
+import { hooks } from '../core/hooks.js';
+export const GAME_RULES = GAME_DATA.rules;
+
+export const PIXEL_ICONS = {
+  // 物理武器弱點
+  sword: `<svg viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="8" y="1" width="3" height="2" fill="#ffffff"/><rect x="7" y="2" width="3" height="2" fill="#eceff1"/><rect x="6" y="3" width="3" height="2" fill="#cfd8dc"/><rect x="5" y="4" width="3" height="2" fill="#eceff1"/><rect x="4" y="5" width="3" height="2" fill="#b0bec5"/><rect x="2" y="6" width="5" height="2" fill="#ffd54f"/><rect x="4" y="8" width="2" height="2" fill="#ffd54f"/><rect x="2" y="8" width="2" height="2" fill="#8d6e63"/><rect x="1" y="9" width="2" height="2" fill="#5d4037"/></svg>`,
+  axe: `<svg viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="5" y="2" width="2" height="9" fill="#8d6e63"/><rect x="2" y="2" width="3" height="5" fill="#90a4ae"/><rect x="1" y="3" width="2" height="3" fill="#eceff1"/><rect x="7" y="2" width="3" height="5" fill="#90a4ae"/><rect x="9" y="3" width="2" height="3" fill="#eceff1"/><rect x="5" y="1" width="2" height="2" fill="#ffd54f"/></svg>`,
+  bow: `<svg viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="3" y="1" width="2" height="2" fill="#8d6e63"/><rect x="2" y="3" width="2" height="6" fill="#a1887f"/><rect x="3" y="9" width="2" height="2" fill="#8d6e63"/><rect x="5" y="2" width="1" height="8" fill="#e0e0e0"/><rect x="3" y="5" width="7" height="2" fill="#69f0ae"/><rect x="9" y="4" width="2" height="4" fill="#ffffff"/></svg>`,
+  staff: `<svg viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="5" y="5" width="2" height="6" fill="#90a4ae"/><rect x="4" y="1" width="4" height="4" fill="#0288d1"/><rect x="3" y="2" width="6" height="2" fill="#29b6f6"/><rect x="5" y="2" width="2" height="2" fill="#e1f5fe"/><rect x="4" y="5" width="4" height="1" fill="#ffd54f"/></svg>`,
+
+  // 魔力四屬性 (地 / 水 / 火 / 風)
+  earth: `<svg viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="4" y="1" width="4" height="2" fill="#81c784"/><rect x="2" y="3" width="8" height="4" fill="#43a047"/><rect x="3" y="7" width="6" height="3" fill="#2e7d32"/><rect x="5" y="10" width="2" height="1" fill="#1b5e20"/><rect x="4" y="3" width="2" height="2" fill="#c8e6c9"/></svg>`,
+  water: `<svg viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="5" y="1" width="2" height="2" fill="#b3e5fc"/><rect x="4" y="3" width="4" height="2" fill="#4fc3f7"/><rect x="3" y="5" width="6" height="4" fill="#0288d1"/><rect x="4" y="9" width="4" height="2" fill="#01579b"/><rect x="4" y="5" width="2" height="2" fill="#e1f5fe"/></svg>`,
+  fire: `<svg viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="5" y="1" width="2" height="2" fill="#ff5722"/><rect x="4" y="3" width="4" height="3" fill="#ff7043"/><rect x="2" y="5" width="8" height="4" fill="#e64a19"/><rect x="3" y="9" width="6" height="2" fill="#bf360c"/><rect x="4" y="6" width="4" height="3" fill="#ffca28"/><rect x="5" y="7" width="2" height="2" fill="#fff9c4"/></svg>`,
+  wind: `<svg viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="2" y="3" width="7" height="2" fill="#80deea"/><rect x="8" y="2" width="2" height="2" fill="#e0f7fa"/><rect x="1" y="6" width="9" height="2" fill="#4dd0e1"/><rect x="9" y="7" width="2" height="2" fill="#b2ebf2"/><rect x="3" y="9" width="5" height="2" fill="#26c6da"/></svg>`,
+
+  // 輔助、防禦與封印卡
+  heal: `<svg viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="4" y="1" width="4" height="10" fill="#00c853"/><rect x="1" y="4" width="10" height="4" fill="#00c853"/><rect x="5" y="2" width="2" height="8" fill="#b9f6ca"/><rect x="2" y="5" width="8" height="2" fill="#b9f6ca"/><rect x="5" y="5" width="2" height="2" fill="#ffffff"/></svg>`,
+  buff: `<svg viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="5" y="1" width="2" height="2" fill="#fff59d"/><rect x="3" y="3" width="6" height="2" fill="#ffd54f"/><rect x="2" y="5" width="8" height="2" fill="#ffb300"/><rect x="4" y="7" width="4" height="4" fill="#ff8f00"/></svg>`,
+  guard: `<svg viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="2" y="1" width="8" height="2" fill="#ffd54f"/><rect x="2" y="3" width="8" height="5" fill="#546e7a"/><rect x="3" y="8" width="6" height="2" fill="#455a64"/><rect x="5" y="10" width="2" height="1" fill="#37474f"/><rect x="5" y="3" width="2" height="6" fill="#ffd54f"/><rect x="3" y="5" width="6" height="1" fill="#cfd8dc"/></svg>`,
+  seal: `<svg viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="2" y="1" width="8" height="10" fill="#ffd54f"/><rect x="3" y="2" width="6" height="8" fill="#4a148c"/><rect x="5" y="3" width="2" height="6" fill="#e040fb"/><rect x="4" y="5" width="4" height="2" fill="#e040fb"/><rect x="5" y="5" width="2" height="2" fill="#ffffff"/></svg>`,
+
+  // 戰鬥消耗品
+  potion: `<svg viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="5" y="1" width="2" height="2" fill="#a1887f"/><rect x="4" y="3" width="4" height="1" fill="#cfd8dc"/><rect x="3" y="4" width="6" height="6" fill="#e53935"/><rect x="2" y="5" width="8" height="4" fill="#ef5350"/><rect x="4" y="10" width="4" height="1" fill="#b71c1c"/><rect x="4" y="5" width="2" height="2" fill="#ffcdd2"/></svg>`,
+  bread: `<svg viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="2" y="4" width="8" height="5" fill="#d4914a"/><rect x="1" y="5" width="10" height="3" fill="#e0a458"/><rect x="3" y="3" width="6" height="2" fill="#f2c47d"/><rect x="4" y="5" width="1" height="2" fill="#8d5524"/><rect x="7" y="5" width="1" height="2" fill="#8d5524"/></svg>`,
+  herb: `<svg viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="5" y="2" width="2" height="4" fill="#69f0ae"/><rect x="2" y="4" width="3" height="3" fill="#43a047"/><rect x="7" y="4" width="3" height="3" fill="#43a047"/><rect x="4" y="6" width="4" height="2" fill="#2e7d32"/><rect x="5" y="8" width="2" height="3" fill="#1b5e20"/></svg>`,
+
+  // 經典異常狀態
+  poison: `<svg viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="4" y="1" width="4" height="2" fill="#e040fb"/><rect x="2" y="3" width="8" height="5" fill="#8e24aa"/><rect x="3" y="8" width="6" height="2" fill="#6a1b9a"/><rect x="3" y="4" width="2" height="2" fill="#fff59d"/><rect x="7" y="4" width="2" height="2" fill="#fff59d"/><rect x="5" y="7" width="2" height="1" fill="#f3e5f5"/></svg>`,
+  petrify: `<svg viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="2" y="2" width="8" height="8" fill="#78909c"/><rect x="3" y="1" width="6" height="2" fill="#b0bec5"/><rect x="1" y="4" width="2" height="5" fill="#546e7a"/><rect x="9" y="4" width="2" height="5" fill="#546e7a"/><rect x="4" y="4" width="1" height="3" fill="#263238"/><rect x="5" y="6" width="2" height="2" fill="#263238"/></svg>`,
+  confuse: `<svg viewBox="0 0 12 12" shape-rendering="crispEdges"><rect x="3" y="2" width="6" height="2" fill="#ff80ab"/><rect x="8" y="4" width="2" height="4" fill="#ff4081"/><rect x="3" y="8" width="5" height="2" fill="#ff80ab"/><rect x="2" y="4" width="2" height="4" fill="#ffd54f"/><rect x="5" y="5" width="2" height="2" fill="#fff59d"/></svg>`
+};
+
+export function getPixelIcon(key) {
+  const svg = PIXEL_ICONS[key] || PIXEL_ICONS.sword;
+  return `<span class="skill-icon-wrap">${svg}</span>`;
+}
+
+
+export class SoundFX {
+  constructor() {
+    this.enabled = true;
+    this.ctx = null;
+  }
+
+  ensureContext() {
+    if (!this.enabled) return null;
+    try {
+      if (!this.ctx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) this.ctx = new AudioCtx();
+      }
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      return this.ctx;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  tone(freqStart, freqEnd, duration = 0.14, type = 'square', gainVal = 0.08, delay = 0) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(Math.max(20, freqStart), now);
+      if (freqEnd && freqEnd !== freqStart) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + duration);
+      }
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(gainVal, now + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    } catch (e) {}
+  }
+
+  noise(duration = 0.18, gainVal = 0.07, filterFreq = 1200, delay = 0) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime + delay;
+      const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * duration));
+      const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < sampleCount; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(filterFreq, now);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(gainVal, now);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now);
+      src.stop(now + duration + 0.02);
+    } catch (e) {}
+  }
+
+  play(name = 'ui') {
+    if (!this.enabled) return;
+    switch (name) {
+      case 'ui':
+        this.tone(660, 880, 0.06, 'square', 0.045);
+        break;
+      case 'step':
+        this.noise(0.045, 0.025, 650);
+        break;
+      case 'hit':
+      case 'slash_combo':
+        this.noise(0.11, 0.08, 1600);
+        this.tone(320, 95, 0.12, 'sawtooth', 0.07);
+        break;
+      case 'qiankun':
+        this.noise(0.24, 0.11, 520);
+        this.tone(190, 52, 0.28, 'sawtooth', 0.11);
+        this.tone(420, 120, 0.18, 'square', 0.07, 0.04);
+        break;
+      case 'flame_slash':
+        this.noise(0.22, 0.09, 900);
+        this.tone(260, 540, 0.14, 'sawtooth', 0.07);
+        this.tone(480, 140, 0.18, 'square', 0.06, 0.06);
+        break;
+      case 'frost':
+        this.tone(980, 1480, 0.09, 'triangle', 0.06);
+        this.tone(1320, 760, 0.16, 'sine', 0.06, 0.06);
+        break;
+      case 'wind_blade':
+        this.noise(0.2, 0.08, 2200);
+        this.tone(720, 1180, 0.15, 'triangle', 0.05);
+        break;
+      case 'multishot':
+        this.tone(780, 420, 0.08, 'square', 0.055);
+        this.tone(860, 460, 0.08, 'square', 0.055, 0.06);
+        this.tone(940, 500, 0.09, 'square', 0.055, 0.12);
+        break;
+      case 'meteor':
+        this.tone(520, 110, 0.25, 'sawtooth', 0.08);
+        this.noise(0.32, 0.12, 420, 0.16);
+        this.tone(140, 42, 0.34, 'square', 0.11, 0.16);
+        break;
+      case 'heal':
+      case 'item_use':
+        this.tone(523.25, 523.25, 0.1, 'triangle', 0.07, 0);
+        this.tone(659.25, 659.25, 0.1, 'triangle', 0.07, 0.07);
+        this.tone(783.99, 1046.5, 0.22, 'triangle', 0.08, 0.14);
+        break;
+      case 'status_cure':
+        this.tone(587.33, 880, 0.12, 'sine', 0.07, 0);
+        this.tone(880, 1174.66, 0.18, 'triangle', 0.07, 0.09);
+        break;
+      case 'boost':
+        this.tone(440, 660, 0.09, 'square', 0.06, 0);
+        this.tone(660, 990, 0.14, 'square', 0.07, 0.06);
+        break;
+      case 'break_shatter':
+        this.noise(0.26, 0.12, 1900);
+        this.tone(620, 140, 0.24, 'sawtooth', 0.1);
+        this.tone(310, 75, 0.28, 'square', 0.09, 0.05);
+        break;
+      case 'interrupt':
+        this.tone(523.25, 783.99, 0.1, 'square', 0.08, 0);
+        this.tone(783.99, 1046.5, 0.12, 'square', 0.08, 0.08);
+        this.tone(1046.5, 1318.5, 0.2, 'square', 0.09, 0.16);
+        break;
+      case 'charge':
+        this.tone(110, 260, 0.36, 'sawtooth', 0.09);
+        this.tone(165, 390, 0.36, 'triangle', 0.07, 0.05);
+        break;
+      case 'sandstorm_ult':
+        this.noise(0.45, 0.13, 750);
+        this.tone(180, 55, 0.42, 'sawtooth', 0.11);
+        break;
+      case 'seal_card':
+        this.tone(680, 1020, 0.14, 'triangle', 0.07);
+        this.tone(920, 1240, 0.16, 'sine', 0.06, 0.08);
+        break;
+      case 'seal_tick':
+        this.tone(740, 880, 0.08, 'triangle', 0.07);
+        break;
+      case 'seal_success':
+        this.tone(523.25, 523.25, 0.1, 'square', 0.07, 0);
+        this.tone(659.25, 659.25, 0.1, 'square', 0.07, 0.09);
+        this.tone(783.99, 783.99, 0.1, 'square', 0.07, 0.18);
+        this.tone(1046.5, 1046.5, 0.28, 'square', 0.08, 0.27);
+        break;
+      case 'seal_fail':
+        this.tone(330, 220, 0.14, 'sawtooth', 0.07, 0);
+        this.tone(240, 150, 0.2, 'sawtooth', 0.07, 0.11);
+        break;
+      case 'status_poison':
+        this.tone(280, 190, 0.16, 'sawtooth', 0.06);
+        this.tone(230, 160, 0.16, 'triangle', 0.06, 0.08);
+        break;
+      case 'status_petrify':
+        this.noise(0.18, 0.09, 480);
+        this.tone(160, 70, 0.22, 'square', 0.08);
+        break;
+      case 'status_confuse':
+        this.tone(520, 740, 0.09, 'sine', 0.06, 0);
+        this.tone(740, 460, 0.09, 'sine', 0.06, 0.08);
+        this.tone(460, 690, 0.1, 'sine', 0.06, 0.16);
+        break;
+      case 'encounter':
+        this.tone(440, 620, 0.08, 'sawtooth', 0.08, 0);
+        this.tone(554, 780, 0.08, 'sawtooth', 0.08, 0.07);
+        this.tone(659, 987, 0.18, 'square', 0.09, 0.14);
+        break;
+      case 'portal':
+        this.tone(360, 960, 0.28, 'sine', 0.07);
+        this.tone(540, 1280, 0.28, 'triangle', 0.06, 0.06);
+        break;
+      case 'chest':
+      case 'camp_rest':
+        this.tone(440, 440, 0.09, 'triangle', 0.07, 0);
+        this.tone(554.37, 554.37, 0.09, 'triangle', 0.07, 0.08);
+        this.tone(659.25, 659.25, 0.09, 'triangle', 0.07, 0.16);
+        this.tone(880, 880, 0.26, 'triangle', 0.08, 0.24);
+        break;
+      case 'victory':
+        this.tone(523.25, 523.25, 0.11, 'triangle', 0.08, 0);
+        this.tone(659.25, 659.25, 0.11, 'triangle', 0.08, 0.09);
+        this.tone(783.99, 783.99, 0.12, 'triangle', 0.085, 0.18);
+        this.tone(1046.5, 1046.5, 0.34, 'triangle', 0.095, 0.28);
+        this.tone(523.25, 523.25, 0.34, 'sine', 0.06, 0.28);
+        break;
+      default:
+        this.tone(520, 660, 0.07, 'square', 0.045);
+        break;
+    }
+  }
+}
+
+export const soundFX = new SoundFX();
+
+export function toggleSound() {
+  if (typeof hooks.toggleSoundEnabled === 'function') {
+    const res = hooks.toggleSoundEnabled();
+    if (res && res.soundEnabled) soundFX.play('ui');
+    return;
+  }
+  soundFX.enabled = !soundFX.enabled;
+  if (soundFX.enabled) soundFX.play('ui');
+}
+
+
+export function ensureStatuses(unit) {
+  if (!unit) return {};
+  if (!unit.statuses) unit.statuses = { poison: 0, petrify: 0, confuse: 0 };
+  return unit.statuses;
+}
+
+export function hasAnyStatus(unit) {
+  const st = ensureStatuses(unit);
+  return st.poison > 0 || st.petrify > 0 || st.confuse > 0;
+}
+
+export function clearUnitStatuses(unit) {
+  if (!unit) return;
+  unit.statuses = { poison: 0, petrify: 0, confuse: 0 };
+}
+
+
+export function getCrystalElemMap(crystalOrId) {
+  if (!crystalOrId) return {};
+  if (typeof crystalOrId === 'string') {
+    return CRYSTAL_CATALOG[crystalOrId]?.elem || {};
+  }
+  return crystalOrId;
+}
+
+export function formatCrystalLabel(crystalOrId) {
+  if (typeof crystalOrId === 'string' && CRYSTAL_CATALOG[crystalOrId]) {
+    return CRYSTAL_CATALOG[crystalOrId].short;
+  }
+  const map = getCrystalElemMap(crystalOrId);
+  const iconMap = { earth: '🟢', water: '💧', fire: '🔥', wind: '🌪️' };
+  return Object.entries(map)
+    .filter(([, pts]) => pts > 0)
+    .map(([elem, pts]) => `${iconMap[elem] || ''}${pts}`)
+    .join('') || '無';
+}
+
+export function calcCrystalMultiplier(atkCrystal, defCrystal) {
+  const atkMap = getCrystalElemMap(atkCrystal);
+  const defMap = getCrystalElemMap(defCrystal);
+  let advantage = 0;
+  for (const [aElem, aPts] of Object.entries(atkMap)) {
+    for (const [dElem, dPts] of Object.entries(defMap)) {
+      if (CRYSTAL_COUNTERS[aElem] === dElem) {
+        advantage += (aPts * dPts) / 100;
+      } else if (CRYSTAL_COUNTERS[dElem] === aElem) {
+        advantage -= (aPts * dPts) / 100;
+      }
+    }
+  }
+  const { minMult, maxMult, advantageScale } = GAME_RULES.crystal;
+  return Math.max(minMult, Math.min(maxMult, 1.0 + advantage * advantageScale));
+}
+
+export function ensureBestiaryEntry(spriteId) {
+  const gs = hooks.gameState;
+  if (!gs.bestiary[spriteId]) {
+    gs.bestiary[spriteId] = { seen: 0, defeated: 0, captured: 0 };
+  }
+  return gs.bestiary[spriteId];
+}
+
+export function recordBestiary(spriteId, field) {
+  if (!BESTIARY_CATALOG.some(m => m.id === spriteId)) return;
+  const entry = ensureBestiaryEntry(spriteId);
+  entry[field] = (entry[field] || 0) + 1;
+  if (field === 'defeated' || field === 'captured') {
+    if (entry.seen === 0) entry.seen = 1;
+  }
+
+  const gs = hooks.gameState;
+  const seenCount = BESTIARY_CATALOG.filter(m => (gs.bestiary[m.id]?.seen || 0) > 0).length;
+  const catchableList = BESTIARY_CATALOG.filter(m => m.catchable);
+  const capCount = catchableList.filter(m => (gs.bestiary[m.id]?.captured || 0) > 0).length;
+
+  if (!gs.bestiaryMilestones.allSeen && seenCount >= BESTIARY_CATALOG.length) {
+    gs.bestiaryMilestones.allSeen = true;
+    gs.gold += 200;
+    soundFX.play('chest');
+    if (typeof hooks.showBanner === 'function') hooks.showBanner('📖 達成里程碑【荒漠遺跡全魔物遭遇】！獎勵金幣 💰 $200！');
+  }
+  if (!gs.bestiaryMilestones.allCatchable && capCount >= catchableList.length) {
+    gs.bestiaryMilestones.allCatchable = true;
+    gs.gold += 350;
+    gs.sealCards += 2;
+    soundFX.play('seal_success');
+    if (typeof hooks.showBanner === 'function') hooks.showBanner('🏆 達成里程碑【全種族封印大師】！獎勵 💰 $350 ＋ 🃏 封印卡×2！');
+  }
+}
+
+// 任務 2.4.1: 雙 BOSS 通關評級計分純函式 (讀取 GAME_DATA.completion，零 NaN / undefined)
+export function calcCompletionRank(state = hooks.gameState, data = GAME_DATA) {
+  const comp = data?.completion || {};
+  const sc = comp.scoring || {};
+  const ranks = Array.isArray(comp.ranks) && comp.ranks.length > 0
+    ? [...comp.ranks].sort((a, b) => (b.minScore || 0) - (a.minScore || 0))
+    : [{ grade: 'B', minScore: 0, title: '荒漠開拓者', badge: '🥈', comment: '成功討伐雙王！' }];
+
+  const totalTurns = Math.max(0, Number(state?.stats?.totalTurns) || 0);
+  const wins = Math.max(0, Number(state?.stats?.wins) || 0);
+  const itemsUsed = Math.max(0, Number(state?.stats?.itemsUsed) || 0);
+
+  const catalog = Array.isArray(data?.bestiary) ? data.bestiary : [];
+  const catchableCatalog = catalog.filter(m => m.catchable);
+  const bestiaryMap = state?.bestiary || {};
+  const bestiarySeen = catalog.filter(m => (bestiaryMap[m.id]?.seen || 0) > 0).length;
+  const bestiaryCaptured = catchableCatalog.filter(m => (bestiaryMap[m.id]?.captured || 0) > 0).length;
+
+  const dungeonChests = data?.world?.zones?.dungeon?.chests || [];
+  const openedMap = state?.openedChests || {};
+  const chestsOpened = dungeonChests.filter(ch => Boolean(openedMap[ch.id])).length;
+  const chestsTotal = dungeonChests.length;
+
+  const petsCount = Array.isArray(state?.capturedPets) ? state.capturedPets.length : 0;
+
+  const baseClearScore = Number(sc.baseClearScore) || 0;
+  const turnScore = Math.max(
+    Number(sc.turnEfficiencyMin) || 0,
+    (Number(sc.turnEfficiencyBase) || 0) - totalTurns * (Number(sc.turnPenaltyPerTurn) || 0)
+  );
+  const bestiaryScore =
+    bestiarySeen * (Number(sc.bestiarySeenPoint) || 0) +
+    bestiaryCaptured * (Number(sc.bestiaryCapturedPoint) || 0);
+  const chestScore = chestsOpened * (Number(sc.chestOpenedPoint) || 0);
+  const petCap = Number(sc.capturedPetCap) || 6;
+  const petScore = Math.min(petsCount, petCap) * (Number(sc.capturedPetPoint) || 0);
+
+  const score = Math.round(baseClearScore + turnScore + bestiaryScore + chestScore + petScore);
+  const matched = ranks.find(r => score >= (Number(r.minScore) || 0)) || ranks[ranks.length - 1];
+
+  return {
+    score,
+    grade: matched.grade,
+    title: matched.title,
+    badge: matched.badge,
+    comment: matched.comment,
+    stats: {
+      wins,
+      totalTurns,
+      itemsUsed,
+      bestiarySeen,
+      bestiaryTotal: catalog.length,
+      bestiaryCaptured,
+      bestiaryCatchableTotal: catchableCatalog.length,
+      chestsOpened,
+      chestsTotal,
+      petsCount
+    },
+    breakdown: {
+      baseClearScore,
+      turnScore,
+      bestiaryScore,
+      chestScore,
+      petScore
+    }
+  };
+}
+
+export function calcCaptureRate(enemy) {
+  if (!enemy || enemy.isBoss || enemy.hp <= 0) return 0;
+  const rCap = GAME_RULES.capture;
+  const hpLostRatio = Math.max(0, Math.min(1, 1 - (enemy.hp / Math.max(1, enemy.maxHp))));
+  const rawRate = rCap.baseRate + hpLostRatio * rCap.hpLostBonusMax + (enemy.broken ? rCap.brokenBonus : 0);
+  return Math.max(rCap.minRate, Math.min(rCap.maxRate, Math.round(rawRate)));
+}
+
+
+export function getHpBarStateClass(hp, maxHp) {
+  const ratio = (Number(hp) || 0) / Math.max(1, Number(maxHp) || 1);
+  if (ratio < 0.15) return 'hp-critical';
+  if (ratio < 0.3) return 'hp-low';
+  return '';
+}
+
+
+export function applyGuardDamageReduction(rawDmg, unit) {
+  const base = Math.max(0, Number(rawDmg) || 0);
+  if (!unit?.isGuarding || base <= 0) return base;
+  return Math.max(1, Math.floor((base * 2) / 3));
+}
