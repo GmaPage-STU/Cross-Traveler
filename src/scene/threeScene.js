@@ -30,16 +30,38 @@ export const LIGHT_CALIBRATION = Object.freeze({
 });
 
 export const TARGET_CAM_LOOK = new THREE.Vector3(-0.35, 0.85, 0.35);
+export function getBattleCameraFov(aspectOverride = null) {
+  const aspect = aspectOverride ?? ((typeof window !== 'undefined' && window.innerHeight > 0)
+    ? (window.innerWidth / window.innerHeight)
+    : (16 / 9));
+  // 桌面 1280x720 嚴格維持 27°；手機直屏 390x844 (aspect < 0.75) 適度放寬垂直 FOV 以完整涵蓋左右兩側陣位
+  if (aspect < 0.75) return Math.min(58, Math.round(27 + (0.75 - aspect) * 95));
+  if (aspect < 1.15) return Math.round(27 + (1.15 - aspect) * 18);
+  return 27;
+}
+
 export function getBattleBaseCamPos() {
   const aspect = (typeof window !== 'undefined' && window.innerHeight > 0)
     ? (window.innerWidth / window.innerHeight)
     : (16 / 9);
   const pos = BASE_CAM_POS.clone();
-  if (aspect < 1.15) {
-    // 窄屏／手機直屏自動拉遠 Z 軸，確保三隻敵人與巨型 Boss 完整入鏡
-    const extraZ = Math.min(10.5, (1.15 - aspect) * 14.2);
+  if (aspect < 0.75) {
+    // B.2.2a: 手機直屏 (390x844) 搭配 FOV 47° + 適度拉遠與 X 軸置中，令敵我全員完整入鏡
+    pos.z += 24.0;
+    pos.y += 4.6;
+    pos.x = -0.9;
+  } else if (aspect < 1.15) {
+    const extraZ = Math.min(11.5, (1.15 - aspect) * 14.8);
     pos.z += extraZ;
-    pos.y += extraZ * 0.22;
+    pos.y += extraZ * 0.16;
+  }
+  if (rt && rt.camera) {
+    const targetFov = getBattleCameraFov(aspect);
+    if (Math.abs(rt.camera.fov - targetFov) > 0.1) {
+      rt.camera.fov = targetFov;
+      rt.camera.aspect = aspect;
+      rt.camera.updateProjectionMatrix();
+    }
   }
   return pos;
 }
@@ -306,7 +328,10 @@ export function updateDevFpsHud() {
   const mem = (rt.renderer && rt.renderer.info && rt.renderer.info.memory)
     ? rt.renderer.info.memory : { geometries: 0, textures: 0 };
   const pendingTag = qualityState.pendingDowngrade ? ' ⏳降級排隊' : '';
-  el.innerText = `📊 FPS ${Math.round(qualityState.currentFps)} (5s:${qualityState.avgFps5s.toFixed(0)}) · 畫質:${cfg.label} · DPR:${dpr.toFixed(1)} · Geo:${mem.geometries} Tex:${mem.textures}${pendingTag}`;
+  const calls = (rt.renderer && rt.renderer.info && rt.renderer.info.render) ? rt.renderer.info.render.calls : 0;
+  const chunkTag = (gameState && gameState.activeChunkMap && typeof window !== 'undefined' && window.getMapEngineStats)
+    ? ` · Chunk:${window.getMapEngineStats().loadedChunks}` : '';
+  el.innerText = `📊 FPS ${Math.round(qualityState.currentFps)} (5s:${qualityState.avgFps5s.toFixed(0)}) · DC:${calls}${chunkTag} · 畫質:${cfg.label} · DPR:${dpr.toFixed(1)} · Geo:${mem.geometries} Tex:${mem.textures}${pendingTag}`;
 }
 
 export function recordPerfFrame(rawDt) {
@@ -478,6 +503,9 @@ export function initThreeHD2D() {
   rt.dungeonZoneGroup = new THREE.Group();
   rt.overworldGroup.add(rt.desertZoneGroup);
   rt.overworldGroup.add(rt.dungeonZoneGroup);
+  rt.chunkMapGroup = new THREE.Group();
+  rt.chunkMapGroup.visible = false;
+  rt.overworldGroup.add(rt.chunkMapGroup);
   rt.scene.add(rt.battleGroup);
   rt.scene.add(rt.overworldGroup);
 

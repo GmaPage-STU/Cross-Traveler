@@ -8,6 +8,7 @@ import { registerHooks, registerActions, bindDelegatedEvents } from './core/hook
 import { CommandDispatcher, debugTestRemotePacket } from './core/dispatcher.js';
 import * as sceneMod from './scene/threeScene.js';
 import * as overworldMod from './world/overworld.js';
+import { disposeChunkMap, getMapEngineStats, initChunkMap, isTileWalkable, updateChunkMapAtTile } from './world/mapEngine.js';
 import * as aiMod from './battle/ai.js';
 import * as combatMod from './battle/combat.js';
 import { runBalanceSim } from './battle/sim.js';
@@ -95,6 +96,7 @@ registerActions({
   gmQuickChallengeBoss: () => menusMod.gmQuickChallengeBoss(),
   toggleDevToolsFromSettings: () => menusMod.toggleDevToolsFromSettings(),
   gmSwitchPlayerJob: (jobId) => menusMod.gmSwitchPlayerJob(jobId),
+  gmToggleStressMap: () => menusMod.gmToggleStressMap(),
   toggleBattleEntranceEnabled: () => menusMod.toggleBattleEntranceEnabled(),
   skipBattleEntrance: () => combatMod.skipBattleEntrance(),
   gmSkipCreation: () => menusMod.gmSkipCreation(),
@@ -359,6 +361,9 @@ window.openCharacterCreation = menusMod.openCharacterCreation;
 window.skipBattleEntrance = combatMod.skipBattleEntrance;
 window.setBattleEntranceEnabled = menusMod.setBattleEntranceEnabled;
 window.startBattleEncounter = combatMod.startBattleEncounter;
+window.getMapEngineStats = getMapEngineStats;
+window.enterChunkMapZone = overworldMod.enterChunkMapZone;
+window.exitChunkMapZone = overworldMod.exitChunkMapZone;
 
 // 5. Boot
 function bootGame() {

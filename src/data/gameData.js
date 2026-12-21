@@ -970,6 +970,80 @@ export const GAME_DATA = {
       outfitColor: '#39748a',
       skinColor: '#ffdbb8'
     }
+  },
+
+  // B.2.2a: 地圖數據化與 300x300 分塊引擎定義（座標 x/y 由 1 起算，純 JSON）
+  maps: {
+    coordBase: 1,
+    targetSizes: {
+      city: { width: 300, height: 300 },
+      village: { width: 200, height: 200 },
+      dungeon: { width: 100, height: 100 },
+      interior: { width: 20, height: 20 }
+    },
+    tileTypes: {
+      ground:     { id: 'ground',     label: '地面',   walkable: true,  height: 0.2,  color: '#9e8459', kind: 'ground' },
+      ground_alt: { id: 'ground_alt', label: '沙草地', walkable: true,  height: 0.2,  color: '#8c744c', kind: 'ground' },
+      road:       { id: 'road',       label: '主道路', walkable: true,  height: 0.22, color: '#bfa67a', kind: 'road' },
+      water:      { id: 'water',      label: '水域',   walkable: false, height: 0.16, color: '#397b9c', kind: 'ground' },
+      wall:       { id: 'wall',       label: '邊界牆', walkable: false, height: 1.5,  color: '#5a4a38', kind: 'wall' },
+      obstacle:   { id: 'obstacle',   label: '岩障礙', walkable: false, height: 1.15, color: '#6b5e50', kind: 'obstacle' },
+      deco:       { id: 'deco',       label: '裝飾物', walkable: true,  height: 0.55, color: '#4d7c4a', kind: 'deco' }
+    },
+    definitions: {
+      desert: {
+        id: 'desert',
+        name: '荒漠前哨營地',
+        mode: 'static_compat',
+        width: 15,
+        height: 15,
+        tileSize: 1.3,
+        chunkSize: 32,
+        loadRadiusChunks: 1,
+        spawn: { x: 8, y: 12 },
+        portals: [
+          { id: 'to_dungeon', x: 8, y: 2, targetMap: 'dungeon', targetX: 8, targetY: 13, label: '幽暗地下遺跡' }
+        ],
+        anchors: []
+      },
+      dungeon: {
+        id: 'dungeon',
+        name: '幽暗地下遺跡',
+        mode: 'static_compat',
+        width: 15,
+        height: 15,
+        tileSize: 1.3,
+        chunkSize: 32,
+        loadRadiusChunks: 1,
+        spawn: { x: 8, y: 13 },
+        portals: [
+          { id: 'to_desert', x: 8, y: 14, targetMap: 'desert', targetX: 8, targetY: 3, label: '荒漠前哨營地' }
+        ],
+        anchors: []
+      },
+      stress_300: {
+        id: 'stress_300',
+        name: '300×300 壓力測試地圖',
+        mode: 'chunked',
+        width: 300,
+        height: 300,
+        tileSize: 1.3,
+        chunkSize: 32,
+        loadRadiusChunks: 1,
+        spawn: { x: 150, y: 150 },
+        procedural: {
+          seed: 20261221,
+          borderWidth: 1,
+          obstacleChance: 0.025,
+          decoChance: 0.055,
+          altGroundChance: 0.28
+        },
+        portals: [
+          { id: 'return_desert', x: 150, y: 150, targetMap: 'desert', targetX: 8, targetY: 12, label: '返回荒漠營地' }
+        ],
+        anchors: []
+      }
+    }
   }
 };
 

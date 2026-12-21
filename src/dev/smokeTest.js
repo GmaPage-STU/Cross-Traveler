@@ -5,6 +5,7 @@ import { CommandDispatcher, debugTestRemotePacket } from '../core/dispatcher.js'
 import { QUALITY_PRESETS, disposeObject3D, getMemoryStats, setQualityTier } from '../scene/threeScene.js';
 import { BATTLE_STAGE_CONFIG } from '../scene/threeScene.js';
 import { computeJoystickVector, resetOverworldJoystick } from '../world/overworld.js';
+import { disposeChunkMap, getMapDef, getMapEngineStats, initChunkMap, isTileWalkable, updateChunkMapAtTile } from '../world/mapEngine.js';
 import { decideAITeammateAction, formatActionPreview, getCaptainPlannedSealTargetId, getResolvedAIProfile, syncAIPlansForCaptainSeal } from '../battle/ai.js';
 import { moveUnitToStagePos, skipBattleEntrance, startBattleEntrance } from '../battle/combat.js';
 import { runBalanceSim } from '../battle/sim.js';
@@ -451,6 +452,40 @@ export function runSmokeTest() {
         return cfgOk && offOk && onOk && activeOk && offsetAppliedOk && afterClearOk && allSnappedOk;
       })(),
       detail: '入場參數合規、開關即時生效、演出鎖定與點擊/按鍵跳過精準歸位至陣位 PASS'
+    },
+    {
+      name: '16. B.2.2a 資料驅動地圖引擎、O(1) 碰撞、300×300 Chunk 串流與釋放零殘留',
+      pass: (() => {
+        const maps = GAME_DATA.maps;
+        const dataOk = Boolean(maps && maps.coordBase === 1 && maps.tileTypes && maps.tileTypes.ground && maps.tileTypes.wall &&
+          maps.definitions?.desert?.width === 15 && maps.definitions?.dungeon?.width === 15 &&
+          maps.definitions?.stress_300?.width === 300 && maps.definitions?.stress_300?.height === 300);
+
+        const portalsOk = Boolean(
+          Array.isArray(maps?.definitions?.desert?.portals) && maps.definitions.desert.portals.length > 0 &&
+          Array.isArray(maps?.definitions?.dungeon?.portals) && maps.definitions.dungeon.portals.length > 0 &&
+          Array.isArray(maps?.definitions?.stress_300?.portals) && maps.definitions.stress_300.portals.length > 0
+        );
+
+        const def300 = getMapDef('stress_300');
+        const colOk = isTileWalkable(def300, 150, 150) === true &&
+          isTileWalkable(def300, 1, 1) === false &&
+          isTileWalkable(def300, 300, 300) === false &&
+          isTileWalkable(def300, 0, 150) === false &&
+          isTileWalkable(def300, 301, 150) === false;
+
+        const resInit = initChunkMap('stress_300', null);
+        const s1 = getMapEngineStats();
+        const loadedOk = resInit.ok && s1.loadedChunks === 9;
+        const moveRes = updateChunkMapAtTile(210, 210, false);
+        const movedOk = moveRes.loaded > 0 && moveRes.unloaded > 0;
+        disposeChunkMap();
+        const s2 = getMapEngineStats();
+        const disposedOk = s2.loadedChunks === 0 && s2.activeMapId === null && s2.totalLoads === s2.totalDisposes;
+
+        return dataOk && portalsOk && colOk && loadedOk && movedOk && disposedOk;
+      })(),
+      detail: '300×300 地圖數據、傳送表、O(1) 碰撞、InstancedMesh chunk 串流與 dispose 零殘留 PASS'
     }
   ];
 

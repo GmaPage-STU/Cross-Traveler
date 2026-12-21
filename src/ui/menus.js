@@ -4,7 +4,7 @@ import { refreshPlayerSpriteSheet, renderPlayerPreviewCanvas } from '../scene/sp
 import { actions } from '../core/hooks.js';
 import { gameState, owKeys, qualityState, rt, syncActivePetToBag } from '../core/state.js';
 import { getQualitySummaryText, updateDevFpsHud } from '../scene/threeScene.js';
-import { enterZone, quickChallengeBoss, renderBossProgressHUD, renderHonorButtonHUD, resetOverworldJoystick, respawnOverworldEnemies, returnToCampAndRest, toggleZoneShortcut } from '../world/overworld.js';
+import { enterChunkMapZone, enterZone, exitChunkMapZone, quickChallengeBoss, renderBossProgressHUD, renderHonorButtonHUD, resetOverworldJoystick, respawnOverworldEnemies, returnToCampAndRest, toggleZoneShortcut } from '../world/overworld.js';
 import { renderBestiaryModal, renderPartyPanel, showBanner, spawnDamagePopup, switchPlayerPet, toggleModal } from './battleUI.js';
 
 export const OW_MAP_MODES = ['collapsed', 'simple', 'detail'];
@@ -1351,6 +1351,13 @@ export function renderSettingsModal() {
             return `<button type="button" class="gm-job-btn ${active ? 'active' : ''}" id="btn-gm-job-${jb.id}" data-action="gmSwitchPlayerJob" data-arg="${jb.id}">${jb.name}</button>`;
           }).join('')}
         </div>
+      </div>
+      <div class="settings-row">
+        <div class="settings-row-info">
+          <span class="settings-row-title">壓力測試地圖 (300×300)</span>
+          <span class="settings-row-desc">${gameState.activeChunkMap ? '目前位於 300×300 分塊壓力圖（InstancedMesh）' : '進入 300×300 空地圖驗證 chunk 串流與 FPS'}</span>
+        </div>
+        <button type="button" class="settings-toggle-btn action" id="btn-gm-stress-map" data-action="gmToggleStressMap">${gameState.activeChunkMap ? '返回營地' : '進入壓力圖'}</button>
       </div>
       <div class="settings-row">
         <div class="settings-row-info">
@@ -2849,4 +2856,15 @@ export function toggleBattleEntranceEnabled() {
   soundFX.play('ui');
   showBanner(next ? '🎬 已開啟戰鬥入場演出（開戰時可點擊或按鍵跳過）' : '⚡ 已關閉戰鬥入場演出（開戰立即入陣）');
   return next;
+}
+
+export async function gmToggleStressMap() {
+  if (typeof closeSettingsModal === 'function') closeSettingsModal();
+  if (gameState.activeChunkMap) {
+    await exitChunkMapZone();
+  } else {
+    if (gameState.ui) gameState.ui.devToolsVisible = true;
+    await enterChunkMapZone('stress_300');
+  }
+  if (typeof renderSettingsModal === 'function') renderSettingsModal();
 }

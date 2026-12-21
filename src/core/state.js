@@ -8,6 +8,7 @@ export const customSpriteRegistry = {};
 export const gameState = {
   mode: 'OVERWORLD',
   zone: 'desert',
+  activeChunkMap: null,
   partyInitialized: false,
   playerOverworldPos: { x: 0, z: 0 },
   activeOverworldEnemyId: null,
@@ -87,6 +88,7 @@ export const rt = {
   overworldGroup: null,
   desertZoneGroup: null,
   dungeonZoneGroup: null,
+  chunkMapGroup: null,
   bossChargeRing: null,
   sealGroundRing: null,
   targetGroundRing: null,

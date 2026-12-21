@@ -5,6 +5,7 @@ import { hooks } from '../core/hooks.js';
 import { SHARED_PERSISTENT_TEXTURES, gameState, owJoystick, owKeys, qualityState, rt, syncActivePetToBag } from '../core/state.js';
 import { createAnimatedBillboardUnit, createSoftGlowSprite } from '../scene/sprites.js';
 import {TARGET_CAM_LOOK, applyQualityTierToScene, disposeZoneGroupResources, flushPendingQualityDowngrade, getBattleBaseCamPos, triggerCameraShake, updateDevFpsHud, LIGHT_CALIBRATION } from '../scene/threeScene.js';
+import { disposeChunkMap, getMapDef, initChunkMap, isChunkMapActive, isWorldPosWalkable, updateChunkMapAtTile, worldToMapTile } from './mapEngine.js';
 
 export function getActiveZoneMap() {
   return GAME_DATA.world.zones[gameState.zone]?.map || OVERWORLD_MAP;
@@ -689,6 +690,11 @@ export async function enterZone(targetZone, spawnCol, spawnRow) {
   flash.classList.add('active');
   await new Promise(r => setTimeout(r, 240));
 
+  if (gameState.activeChunkMap) {
+    disposeChunkMap();
+    gameState.activeChunkMap = null;
+    if (rt.chunkMapGroup) rt.chunkMapGroup.visible = false;
+  }
   gameState.zone = targetZone;
   qualityState.zoneSwitchCount += 1;
   rebuildZoneScene(targetZone);
@@ -774,6 +780,10 @@ export function resetOverworldTrail(x, z) {
 }
 
 export function isOverworldBlocked(wx, wz) {
+  if (isChunkMapActive()) {
+    const def = getMapDef(gameState.activeChunkMap);
+    return !isWorldPosWalkable(def, wx, wz, 0.25);
+  }
   const activeMap = getActiveZoneMap();
   const radius = 0.42;
   const checks = [
@@ -1004,6 +1014,13 @@ export function updateOverworld(dt, rawDt, t) {
     if (moveX !== 0) leader.facing = moveX > 0 ? 1 : -1;
     gameState.playerOverworldPos.x = leader.mesh.position.x;
     gameState.playerOverworldPos.z = leader.mesh.position.z;
+    if (isChunkMapActive()) {
+      const def = getMapDef(gameState.activeChunkMap);
+      const tPos = worldToMapTile(def, leader.mesh.position.x, leader.mesh.position.z);
+      updateChunkMapAtTile(tPos.x, tPos.y, false);
+      const coordEl = document.getElementById('ow-coord-label');
+      if (coordEl) coordEl.innerText = `(${tPos.x}, ${tPos.y})`;
+    }
 
     // 採樣主角軌跡點，驅動後方 3 位 AI 隊友蛇行跟隨
     const headSample = rt.owTrailHistory[0];
@@ -1421,3 +1438,64 @@ export function escapeToOverworld() {
   returnToOverworld(false, false);
 }
 
+
+
+// B.2.2a: 進入／離開 300×300 分塊壓力測試地圖（GM 專用，不影響正式流程）
+export async function enterChunkMapZone(mapId = 'stress_300') {
+  if (rt.isTransitioning || gameState.mode !== 'OVERWORLD') return { ok: false };
+  rt.isTransitioning = true;
+  owKeys.up = owKeys.down = owKeys.left = owKeys.right = false;
+  resetOverworldJoystick();
+  hooks.closeCampfireModal();
+  hooks.closeFieldBagModal(true);
+  hooks.closeVictoryModal(true);
+
+  if (rt.desertZoneGroup) rt.desertZoneGroup.visible = false;
+  if (rt.dungeonZoneGroup) rt.dungeonZoneGroup.visible = false;
+  if (rt.owEnemies) rt.owEnemies.forEach(en => { if (en.mesh) en.mesh.visible = false; });
+  if (rt.owChests) rt.owChests.forEach(ch => { if (ch.mesh) ch.mesh.visible = false; });
+
+  if (rt.chunkMapGroup) rt.chunkMapGroup.visible = true;
+  const initRes = initChunkMap(mapId, rt.chunkMapGroup);
+  if (!initRes.ok) {
+    rt.isTransitioning = false;
+    return initRes;
+  }
+  gameState.activeChunkMap = mapId;
+  qualityState.zoneSwitchCount += 1;
+
+  const spW = initRes.spawnWorld;
+  rt.owPartyMembers.forEach((m, idx) => {
+    m.mesh.position.set(spW.x, 0, spW.z + idx * 0.35);
+    m.mesh.visible = true;
+  });
+  gameState.playerOverworldPos = { x: spW.x, z: spW.z };
+  resetOverworldTrail(spW.x, spW.z);
+
+  rt.desiredCamPos.set(spW.x, 9.6, spW.z + 13.8);
+  rt.desiredCamLook.set(spW.x, 0.55, spW.z - 0.35);
+  rt.camera.position.copy(rt.desiredCamPos);
+  rt.camera.lookAt(rt.desiredCamLook);
+
+  applyZoneLighting();
+  updateDevFpsHud();
+  const coordEl = document.getElementById('ow-coord-label');
+  if (coordEl && initRes.mapDef?.spawn) {
+    coordEl.innerText = `(${initRes.mapDef.spawn.x}, ${initRes.mapDef.spawn.y})`;
+  }
+  const zoneLabel = document.getElementById('ow-zone-label');
+  if (zoneLabel) zoneLabel.innerText = `🧪 ${initRes.mapDef.name}`;
+
+  rt.isTransitioning = false;
+  hooks.showBanner(`🧪 已進入【${initRes.mapDef.name}】（InstancedMesh 分塊串流・座標 ${initRes.mapDef.spawn.x},${initRes.mapDef.spawn.y}）`);
+  return initRes;
+}
+
+export async function exitChunkMapZone() {
+  if (!gameState.activeChunkMap) return;
+  disposeChunkMap();
+  gameState.activeChunkMap = null;
+  if (rt.chunkMapGroup) rt.chunkMapGroup.visible = false;
+  const sp = GAME_DATA.world.zones.desert.spawnGrid;
+  await enterZone('desert', sp[0], sp[1]);
+}
