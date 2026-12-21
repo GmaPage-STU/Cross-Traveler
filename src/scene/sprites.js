@@ -545,7 +545,73 @@ export function applyPixelOutline(canvas, cols, rows, outlineColor = [22, 16, 18
 }
 
 // 繪製 4 位主角、4 隻寵物與 3 隻荒漠魔物的專屬 4×2 (192×96) 動態像素精靈圖
-export function createUnitDefaultSheetCanvas(unitId) {
+let _activePlayerAppearance = {
+  gender: 'male',
+  hairStyle: 'spiky',
+  hairColor: '#e06938',
+  outfitColor: '#39748a',
+  skinColor: '#ffdbb8'
+};
+
+function _shadeHex(hex, delta) {
+  const clean = String(hex || '#888888').replace('#', '');
+  const n = parseInt(clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean, 16);
+  if (Number.isNaN(n)) return hex;
+  const r = Math.max(0, Math.min(255, ((n >> 16) & 255) + delta));
+  const g = Math.max(0, Math.min(255, ((n >> 8) & 255) + delta));
+  const b = Math.max(0, Math.min(255, (n & 255) + delta));
+  return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
+}
+
+export function setPlayerAppearance(appearance) {
+  if (!appearance || typeof appearance !== 'object') return _activePlayerAppearance;
+  _activePlayerAppearance = { ..._activePlayerAppearance, ...appearance };
+  return _activePlayerAppearance;
+}
+
+export function getPlayerAppearance() {
+  return { ..._activePlayerAppearance };
+}
+
+export function renderPlayerPreviewCanvas(canvas, appearance, frame = 0) {
+  if (!canvas) return;
+  const fw = 48, fh = 48;
+  const off = document.createElement('canvas');
+  off.width = fw;
+  off.height = fh;
+  const octx = off.getContext('2d');
+  octx.imageSmoothingEnabled = false;
+  drawUnitPixelFrame(octx, 'p1', frame % 4, false, appearance || _activePlayerAppearance);
+  applyPixelOutline(off, 1, 1);
+
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(off, 0, 0, fw, fh, 0, 0, canvas.width, canvas.height);
+}
+
+export function refreshPlayerSpriteSheet(appearance, meshes = []) {
+  const app = setPlayerAppearance(appearance);
+  const newSheet = createUnitDefaultSheetCanvas('p1', app);
+  const reg = customSpriteRegistry['p1'];
+  if (reg && reg.canvas) {
+    const ctx = reg.canvas.getContext('2d');
+    ctx.clearRect(0, 0, reg.canvas.width, reg.canvas.height);
+    ctx.drawImage(newSheet, 0, 0);
+    if (reg.texture) reg.texture.needsUpdate = true;
+  } else {
+    const tex = new THREE.CanvasTexture(newSheet);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    customSpriteRegistry['p1'] = { texture: tex, cols: 4, rows: 2, canvas: newSheet };
+  }
+  meshes.forEach((m) => {
+    if (!m) return;
+    if (m.material && m.material.map) m.material.map.needsUpdate = true;
+    if (m.customDepthMaterial && m.customDepthMaterial.map) m.customDepthMaterial.map.needsUpdate = true;
+  });
+}
+
+export function createUnitDefaultSheetCanvas(unitId, appearance = null) {
   const fw = 48, fh = 48, cols = 4, rows = 2;
   const canvas = document.createElement('canvas');
   canvas.width = fw * cols;
@@ -557,7 +623,7 @@ export function createUnitDefaultSheetCanvas(unitId) {
     for (let col = 0; col < cols; col++) {
       ctx.save();
       ctx.translate(col * fw, row * fh);
-      drawUnitPixelFrame(ctx, unitId, col, row === 1);
+      drawUnitPixelFrame(ctx, unitId, col, row === 1, appearance);
       ctx.restore();
     }
   }
@@ -566,7 +632,7 @@ export function createUnitDefaultSheetCanvas(unitId) {
   return canvas;
 }
 
-export function drawUnitPixelFrame(ctx, unitId, f, isAtk) {
+export function drawUnitPixelFrame(ctx, unitId, f, isAtk, appearance = null) {
   const R = (x, y, w, h, color) => {
     ctx.fillStyle = color;
     ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
@@ -577,27 +643,73 @@ export function drawUnitPixelFrame(ctx, unitId, f, isAtk) {
   const sway = (f === 1 || f === 3) ? 1 : 0;
 
   if (unitId === 'p1') {
-    // 辛 (紅髮劍士)：橘紅刺蝟頭、藍額頭綁帶、左肩圓護甲、米白長褲、雙手銀白闊劍
+    // B.2.1b 參數化玩家外觀（探索與戰鬥共用同一程序化 Sprite）
+    const app = appearance || _activePlayerAppearance;
+    const hairBase = app.hairColor || '#e06938';
+    const hairHi = _shadeHex(hairBase, 24);
+    const hairLo = _shadeHex(hairBase, -26);
+    const outfitBase = app.outfitColor || '#39748a';
+    const outfitHi = _shadeHex(outfitBase, 16);
+    const outfitLo = _shadeHex(outfitBase, -24);
+    const skinBase = app.skinColor || '#ffdbb8';
+    const hairStyle = app.hairStyle || 'spiky';
+    const isFemale = app.gender === 'female';
+
     const x = 16 + lunge, y = 8 + bob;
-    // 飄動藍頭帶尾
-    R(x + 12, y + 7 + sway, 6, 3, '#3b7388');
-    R(x + 16, y + 9 + sway, 4, 3, '#2b5566');
-    // 橘紅刺蝟髮
-    R(x + 1, y + 0, 12, 6, '#e06938');
-    R(x - 1, y + 2, 15, 5, '#e87a48');
-    R(x + 4, y - 2, 6, 3, '#f08b58');
-    R(x + 11, y + 1, 5, 4, '#c8552a');
-    // 藍頭帶與臉部
-    R(x + 2, y + 6, 11, 2, '#3d7a91');
-    R(x + 2, y + 8, 10, 7, '#ffdbb8');
+    // 飄動頭帶尾 / 髮尾（長髮與高馬尾有後髮層）
+    if (hairStyle === 'long') {
+      R(x + 0, y + 6, 14, 15 + sway, hairLo);
+      R(x + 1, y + 8, 12, 12 + sway, hairBase);
+    } else if (hairStyle === 'ponytail') {
+      R(x + 12, y + 3 + sway, 5, 11, hairBase);
+      R(x + 15, y + 7 + sway, 4, 9, hairLo);
+    } else {
+      R(x + 12, y + 7 + sway, 6, 3, outfitBase);
+      R(x + 16, y + 9 + sway, 4, 3, outfitLo);
+    }
+    // 髮型頂層
+    if (hairStyle === 'spiky') {
+      R(x + 1, y + 0, 12, 6, hairBase);
+      R(x - 1, y + 2, 15, 5, hairHi);
+      R(x + 4, y - 2, 6, 3, hairHi);
+      R(x + 11, y + 1, 5, 4, hairLo);
+    } else if (hairStyle === 'short') {
+      R(x + 1, y + 1, 12, 6, hairBase);
+      R(x + 2, y + 0, 10, 3, hairHi);
+      R(x + 11, y + 3, 3, 5, hairLo);
+    } else if (hairStyle === 'long') {
+      R(x + 1, y + 0, 12, 6, hairBase);
+      R(x + 2, y - 1, 10, 3, hairHi);
+      R(x + 0, y + 5, 3, 12, hairBase);
+      R(x + 11, y + 5, 3, 12, hairLo);
+    } else {
+      // ponytail
+      R(x + 1, y + 1, 12, 6, hairBase);
+      R(x + 3, y + 0, 8, 3, hairHi);
+      R(x + 11, y + 3, 3, 3, outfitHi); // 髮束帶
+    }
+    // 頭帶與臉部
+    R(x + 2, y + 6, 11, 2, outfitHi);
+    R(x + 2, y + 8, 10, 7, skinBase);
     R(x + 3, y + 10, 2, 2, '#1d3557'); // 眼
     R(x + 8, y + 10, 2, 2, '#1d3557');
-    // 藍綠上衣＋棕腰帶＋左肩護甲
-    R(x + 2, y + 15, 11, 11, '#39748a');
+    if (isFemale) {
+      R(x + 2, y + 10, 1, 1, '#3e2723');
+      R(x + 10, y + 10, 1, 1, '#3e2723');
+      R(x + 3, y + 13, 2, 1, '#f48fb1');
+      R(x + 8, y + 13, 2, 1, '#f48fb1');
+    }
+    // 上衣＋腰帶＋護甲
+    R(x + 2, y + 15, 11, 11, outfitBase);
     R(x + 3, y + 15, 9, 4, '#e7d5a8'); // 胸甲內襯
     R(x + 9, y + 15, 6, 5, '#9d7c54'); // 左肩圓護甲
     R(x + 2, y + 23, 11, 3, '#5d4037'); // 腰帶
-    R(x + 6, y + 25, 4, 5, '#6d4c41'); // 腰布
+    if (isFemale) {
+      R(x + 1, y + 25, 13, 4, outfitLo); // 女性短擺外袍
+      R(x + 3, y + 26, 9, 3, outfitBase);
+    } else {
+      R(x + 6, y + 25, 4, 5, '#6d4c41'); // 腰布
+    }
     // 米白褲＋棕色長靴
     R(x + 2, y + 26, 4, 7, '#efe2b8');
     R(x + 8, y + 26, 4, 7, '#efe2b8');

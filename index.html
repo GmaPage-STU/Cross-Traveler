@@ -99,9 +99,9 @@
 
     <div class="camp-tabs">
       <button class="camp-tab-btn active" id="ctab-rest" data-action="switchCampfireTab" data-arg="rest">🔥 休整/補魔</button>
-      <button class="camp-tab-btn" id="ctab-crystal" data-action="switchCampfireTab" data-arg="crystal">💎 主角水晶</button>
+      <button class="camp-tab-btn" id="ctab-crystal" data-action="switchCampfireTab" data-arg="crystal" style="display:none">💎 主角水晶</button>
       <button class="camp-tab-btn" id="ctab-shop" data-action="switchCampfireTab" data-arg="shop">🛒 補給商店</button>
-      <button class="camp-tab-btn" id="ctab-pets" data-action="switchCampfireTab" data-arg="pets">🐾 寵物整編</button>
+      <button class="camp-tab-btn" id="ctab-pets" data-action="switchCampfireTab" data-arg="pets" style="display:none">🐾 寵物整編</button>
     </div>
 
     <div id="campfire-tab-body"></div>
@@ -448,8 +448,8 @@
   <!-- 底部號令與開戰列 (僅戰鬥模式；任務 3.10.2 收合為向上彈出「號令」選單) -->
   <div class="bottom-bar battle-only">
     <div class="battle-orders-anchor" id="battle-orders-anchor">
-      <div class="battle-orders-menu" id="battle-orders-menu" role="menu" aria-label="隊長號令選單">
-        <div class="battle-orders-menu-title">隊長號令</div>
+      <div class="battle-orders-menu" id="battle-orders-menu" role="menu" aria-label="玩家號令選單">
+        <div class="battle-orders-menu-title">玩家號令</div>
         <button class="battle-orders-item" type="button" data-action="focusWeakestAndClose">全員集火破盾</button>
         <button class="battle-orders-item" type="button" data-action="rerollAIAndClose">AI 重新思考</button>
         <button class="battle-orders-item" type="button" id="speed-btn" data-action="toggleSpeed">演出速度: 1x</button>
@@ -471,5 +471,28 @@
 <!-- Three.js r128 CDN -->
 
 <script type="module" src="/src/main.js"></script>
+
+  <!-- B.2.1b: 開局四步創角視窗（無存檔期間重整需重新創角） -->
+  <div class="creation-overlay" id="creation-modal" role="dialog" aria-modal="true" aria-label="角色創建">
+    <div class="creation-card">
+      <div class="creation-header">
+        <div class="creation-title-group">
+          <span class="creation-title" id="creation-title">✨ 旅人創角</span>
+          <span class="creation-step-badge" id="creation-step-badge">步驟 1 / 4</span>
+        </div>
+        <button type="button" class="creation-gm-btn" id="btn-creation-gm-skip" data-action="gmSkipCreation" title="GM 快捷：套用均衡型預設直接進入遊戲">🛠️ GM跳過</button>
+      </div>
+      <div class="creation-stepper" id="creation-stepper"></div>
+      <div class="creation-body" id="creation-body"></div>
+      <div class="creation-footer" id="creation-footer"></div>
+    </div>
+  </div>
+
+  <!-- B.2.1c: 戰鬥入場遭遇橫額（不遮敵人，點擊或按鍵立即跳過） -->
+  <div class="battle-entrance-banner" id="battle-entrance-banner" role="status" aria-live="polite" data-action="skipBattleEntrance">
+    <div class="battle-entrance-title" id="battle-entrance-title">⚔️ 遭遇！</div>
+    <div class="battle-entrance-skip-hint">點擊畫面或按任意鍵跳過</div>
+  </div>
+
 </body>
 </html>

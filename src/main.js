@@ -94,6 +94,20 @@ registerActions({
   gmRespawnEnemies: () => menusMod.gmRespawnEnemies(),
   gmQuickChallengeBoss: () => menusMod.gmQuickChallengeBoss(),
   toggleDevToolsFromSettings: () => menusMod.toggleDevToolsFromSettings(),
+  gmSwitchPlayerJob: (jobId) => menusMod.gmSwitchPlayerJob(jobId),
+  toggleBattleEntranceEnabled: () => menusMod.toggleBattleEntranceEnabled(),
+  skipBattleEntrance: () => combatMod.skipBattleEntrance(),
+  gmSkipCreation: () => menusMod.gmSkipCreation(),
+  creationSelectGender: (g) => menusMod.creationSelectGender(g),
+  creationInputName: (ev, el) => menusMod.creationInputName(ev, el),
+  creationSelectAppearance: (field, val) => menusMod.creationSelectAppearance(field, val),
+  creationApplyCrystalPreset: (id) => menusMod.creationApplyCrystalPreset(id),
+  creationStepCrystal: (el, d) => menusMod.creationStepCrystal(el, d),
+  creationApplyStatPreset: (id) => menusMod.creationApplyStatPreset(id),
+  creationStepStat: (k, d) => menusMod.creationStepStat(k, d),
+  creationPrevStep: () => menusMod.creationPrevStep(),
+  creationNextStep: () => menusMod.creationNextStep(),
+  completeCharacterCreation: () => menusMod.completeCharacterCreation(),
 
   // Battle UI, 2-stage popover & Orders menu
   toggleSound: () => toggleSound(),
@@ -217,6 +231,9 @@ function animate() {
       }
     });
 
+    // B.2.1c: 更新戰鬥入場演出（角色步入陣位＋步行浮動）
+    combatMod.updateBattleEntrance(performance.now());
+
     // 更新敵方動畫與 3D 腳下血條／頭頂弱點框投影
     rt.enemyState.forEach(e => {
       const hud = document.getElementById(`hud-${e.id}`);
@@ -336,6 +353,12 @@ window.runBalanceSim = runBalanceSim;
 window.setQualityTier = sceneMod.setQualityTier;
 window.getMemoryStats = sceneMod.getMemoryStats;
 window.debugTestRemotePacket = debugTestRemotePacket;
+window.gmSkipCreation = menusMod.gmSkipCreation;
+window.gmSwitchPlayerJob = menusMod.gmSwitchPlayerJob;
+window.openCharacterCreation = menusMod.openCharacterCreation;
+window.skipBattleEntrance = combatMod.skipBattleEntrance;
+window.setBattleEntranceEnabled = menusMod.setBattleEntranceEnabled;
+window.startBattleEncounter = combatMod.startBattleEncounter;
 
 // 5. Boot
 function bootGame() {
@@ -367,7 +390,8 @@ function bootGame() {
       rt.camera.lookAt(rt.desiredCamLook);
     }
 
-    battleUIMod.showBanner('🏜️ 歡迎來到 Cross-Traveler！用 WASD 或左下方向鍵探索荒漠營地與幽暗遺跡！');
+    battleUIMod.showBanner('🏜️ 歡迎來到 Cross-Traveler！請先完成旅人創角！');
+    menusMod.openCharacterCreation();
     animate();
   } catch (err) {
     console.error('遊戲啟動失敗:', err);

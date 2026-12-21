@@ -281,6 +281,14 @@ export function getCrystalElemMap(crystalOrId) {
   if (typeof crystalOrId === 'string') {
     return CRYSTAL_CATALOG[crystalOrId]?.elem || {};
   }
+  if (typeof crystalOrId === 'object') {
+    if (crystalOrId.resolvedElements && typeof crystalOrId.resolvedElements === 'object') {
+      return crystalOrId.resolvedElements;
+    }
+    if (crystalOrId.innateCrystal || crystalOrId.crystalId || crystalOrId.crystal) {
+      return resolveUnitCrystalElements(crystalOrId);
+    }
+  }
   return crystalOrId;
 }
 
@@ -289,7 +297,7 @@ export function formatCrystalLabel(crystalOrId) {
     return CRYSTAL_CATALOG[crystalOrId].short;
   }
   const map = getCrystalElemMap(crystalOrId);
-  const iconMap = { earth: '🟢', water: '💧', fire: '🔥', wind: '🌪️' };
+  const iconMap = { earth: '🟢', water: '💧', fire: '🔥', wind: '🌪️', light: '✨', dark: '🌑' };
   return Object.entries(map)
     .filter(([, pts]) => pts > 0)
     .map(([elem, pts]) => `${iconMap[elem] || ''}${pts}`)
@@ -436,6 +444,374 @@ export function getHpBarStateClass(hp, maxHp) {
 
 export function applyGuardDamageReduction(rawDmg, unit) {
   const base = Math.max(0, Number(rawDmg) || 0);
-  if (!unit?.isGuarding || base <= 0) return base;
-  return Math.max(1, Math.floor((base * 2) / 3));
+  if (!unit?.isGuarding || base <= 0) return Math.round(base);
+  return Math.max(1, Math.round((base * 2) / 3));
+}
+
+// B.2.1a3：純整數安全顯示輔助（底層衍生能力與 HP/MP 皆為整數）
+export function formatStatDisplay(val) {
+  return Math.round(Number(val) || 0);
+}
+
+export function formatHpDisplay(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.max(1, Math.round(n));
+}
+
+export function formatMpDisplay(mp) {
+  return Math.max(0, Math.round(Number(mp) || 0));
+}
+
+// ============================================================================
+// B.2.1a：統一能力計算引擎（三層來源：①基礎五圍 ②裝備修正 ③元素組成）
+// ============================================================================
+export const STAT_KEYS = ['vit', 'str', 'tgh', 'spd', 'mag'];
+
+export function getUnitGrowthRates(unit) {
+  const sys = GAME_RULES.statSystem;
+  if (!sys) return { vit: 2.5, str: 2.5, tgh: 2.5, spd: 2.0, mag: 2.0 };
+  if (unit?.jobId && sys.jobGrowthRates?.[unit.jobId]) {
+    return sys.jobGrowthRates[unit.jobId];
+  }
+  if (unit?.raceId && sys.petRaceGrowthRates?.[unit.raceId]) {
+    return sys.petRaceGrowthRates[unit.raceId];
+  }
+  if (unit?.memberType === 'human' || unit?.memberType === 'ai') {
+    return sys.jobGrowthRates?.traveler || { vit: 2.5, str: 2.5, tgh: 2.5, spd: 2.5, mag: 2.5 };
+  }
+  return sys.petRaceGrowthRates?.default || { vit: 2.5, str: 2.5, tgh: 2.5, spd: 2.0, mag: 2.0 };
+}
+
+export function rollPetIndividualVariance(rng = Math.random) {
+  const range = GAME_RULES.statSystem?.petVarianceRange || { min: -2, max: 2 };
+  const span = Math.max(0, (range.max - range.min) + 1);
+  const variance = {};
+  for (const k of STAT_KEYS) {
+    variance[k] = span > 0 ? range.min + Math.floor(rng() * span) : 0;
+  }
+  return variance;
+}
+
+// Layer 1: 基礎五圍（初始五圍 + 等級職業/種族成長 + 寵物個體差異 + 玩家自由配點）
+export function getEffectiveBaseStats(unit) {
+  const sys = GAME_RULES.statSystem;
+  const base = unit?.baseStats || { vit: 20, str: 20, tgh: 18, spd: 20, mag: 10 };
+  const lv = Math.max(1, Number(unit?.lv) || 1);
+  const growth = getUnitGrowthRates(unit);
+  const variance = unit?.individualVariance || {};
+  const alloc = unit?.allocatedStats || {};
+  const scale = sys?.allocPointScale || { vit: 2.5, str: 2.0, tgh: 2.0, spd: 2.0, mag: 3.0 };
+
+  const allocMap = {
+    vit: Number(alloc.vit || 0),
+    str: Number(alloc.str || 0),
+    tgh: Number(alloc.tgh || 0),
+    spd: Number(alloc.spd || 0) + Number(alloc.agi || 0),
+    mag: Number(alloc.mag || 0) + Number(alloc.int || 0)
+  };
+
+  const out = {};
+  for (const k of STAT_KEYS) {
+    const val = (Number(base[k]) || 0)
+      + (lv - 1) * (Number(growth[k]) || 0)
+      + (Number(variance[k]) || 0)
+      + allocMap[k] * (Number(scale[k]) || 0);
+    out[k] = Math.max(1, Number(val.toFixed(2)));
+  }
+  return out;
+}
+
+// Layer 2: 裝備修正彙總（涵蓋頭盔／武器／鎧甲／飾品與預留 crystal 水晶裝備欄）
+export function collectEquipmentModifiers(equippedMap = null, catalog = GAME_DATA.equipment?.catalog) {
+  const statBonus = { maxHp: 0, maxMp: 0, atk: 0, def: 0, agi: 0, mnd: 0, rec: 0, atkMult: 0 };
+  const crystalElemBonus = {};
+  if (!equippedMap || typeof equippedMap !== 'object') {
+    return { statBonus, crystalElemBonus };
+  }
+  const slotList = GAME_DATA.equipment?.allSlots || ['head', 'weapon', 'armor', 'accessory', 'crystal'];
+  const validElements = GAME_DATA.crystals?.elements || ['earth', 'water', 'fire', 'wind', 'light', 'dark'];
+
+  for (const slotKey of slotList) {
+    const entry = equippedMap[slotKey];
+    if (!entry) continue;
+    const item = typeof entry === 'string' ? (catalog?.[entry] || null) : entry;
+    if (!item || typeof item !== 'object') continue;
+    if (item.bonus && typeof item.bonus === 'object') {
+      statBonus.maxHp += Number(item.bonus.maxHp || 0);
+      statBonus.maxMp += Number(item.bonus.maxMp || 0);
+      statBonus.atk += Number(item.bonus.atk || 0);
+      statBonus.def += Number(item.bonus.def || 0);
+      statBonus.agi += Number(item.bonus.agi || 0);
+      statBonus.mnd += Number(item.bonus.mnd || 0);
+      statBonus.rec += Number(item.bonus.rec || 0);
+      statBonus.atkMult = Number((statBonus.atkMult + Number(item.bonus.atkMult || 0)).toFixed(4));
+    }
+    const elemSrc = item.elemBonus || item.crystalElem;
+    if (elemSrc && typeof elemSrc === 'object') {
+      for (const elemKey of validElements) {
+        const pts = Number(elemSrc[elemKey] || 0);
+        if (pts !== 0) {
+          crystalElemBonus[elemKey] = (crystalElemBonus[elemKey] || 0) + pts;
+        }
+      }
+    }
+  }
+  return { statBonus, crystalElemBonus };
+}
+
+// Layer 3a: 讀取單位天生／初始元素分配（不修改原欄位）
+export function getUnitInnateCrystal(unit) {
+  if (!unit) return {};
+  let src = null;
+  if (unit.innateCrystal && typeof unit.innateCrystal === 'object') {
+    src = unit.innateCrystal;
+  } else if (unit.crystalId && CRYSTAL_CATALOG[unit.crystalId]?.elem) {
+    src = CRYSTAL_CATALOG[unit.crystalId].elem;
+  } else if (unit.crystal && typeof unit.crystal === 'object') {
+    src = unit.crystal;
+  }
+  const out = {};
+  if (src) {
+    for (const [k, v] of Object.entries(src)) {
+      const pts = Number(v || 0);
+      if (pts > 0) out[k] = pts;
+    }
+  }
+  return out;
+}
+
+// Layer 3b: 統一元素組成計算（天生分配 + 裝備水晶欄加成，永不寫回 innateCrystal）
+export function resolveUnitCrystalElements(unit, equippedMap = null, catalog = GAME_DATA.equipment?.catalog) {
+  const innate = getUnitInnateCrystal(unit);
+  const resolved = { ...innate };
+  const eqMap = equippedMap || unit?.equipment || null;
+  if (eqMap) {
+    const { crystalElemBonus } = collectEquipmentModifiers(eqMap, catalog);
+    for (const [elemKey, pts] of Object.entries(crystalElemBonus)) {
+      const next = (resolved[elemKey] || 0) + pts;
+      if (next > 0) resolved[elemKey] = next;
+      else delete resolved[elemKey];
+    }
+  }
+  return resolved;
+}
+
+// 三層整合純函式：五圍換算 7 項衍生能力 + 裝備修正 + 元素組成
+export function computeUnitDerivedStats(unit, equippedMap = null, catalog = GAME_DATA.equipment?.catalog) {
+  const sys = GAME_RULES.statSystem;
+  const effBase = getEffectiveBaseStats(unit);
+  const off = sys.baseOffset;
+  const coef = sys.derivedCoefficients;
+  const hpScale = Number(unit?.hpScale) > 0 ? Number(unit.hpScale) : 1.0;
+
+  const dot = (key) => {
+    const c = coef[key] || {};
+    let sum = Number(off[key] || 0);
+    for (const sk of STAT_KEYS) {
+      sum += effBase[sk] * Number(c[sk] || 0);
+    }
+    return sum;
+  };
+
+  const eqMap = equippedMap || unit?.equipment || null;
+  const equipModifiers = collectEquipmentModifiers(eqMap, catalog);
+  const sb = equipModifiers.statBonus;
+
+  const baseMaxHp = Math.round(dot('maxHp') * hpScale);
+  const maxHp = Math.max(10, Math.round(baseMaxHp + sb.maxHp));
+  const maxMp = Math.max(2, Math.round(dot('maxMp') + sb.maxMp));
+  const atk = Math.max(1, Math.round(dot('atk') + sb.atk));
+  const def = Math.max(1, Math.round(dot('def') + sb.def));
+  const agi = Math.max(2, Math.round(dot('agi') + sb.agi));
+  const mnd = Math.max(1, Math.round(dot('mnd') + sb.mnd));
+  const rec = Math.max(1, Math.round(dot('rec') + sb.rec));
+
+  const amCfg = sys.atkMultConfig || { base: 1.0, refPower: 21.8, powerDivisor: 24, minMult: 0.5 };
+  const basePower = Math.max(dot('atk'), dot('mnd'));
+  const baseAtkMult = Math.max(amCfg.minMult, amCfg.base + (basePower - amCfg.refPower) / amCfg.powerDivisor);
+  const atkMult = Number(Math.max(amCfg.minMult, baseAtkMult + sb.atkMult).toFixed(2));
+
+  const elements = resolveUnitCrystalElements(unit, eqMap, catalog);
+
+  return {
+    baseStats: effBase,
+    equipModifiers,
+    maxHp,
+    maxMp,
+    atk,
+    def,
+    agi,
+    mnd,
+    rec,
+    atkMult,
+    elements
+  };
+}
+
+export function applyDerivedStatsToUnit(unit, opts = {}) {
+  if (!unit) return null;
+  const { fullRestore = false, preserveDelta = false, equippedMap = null, catalog = GAME_DATA.equipment?.catalog } = opts;
+  const prevMaxHp = Number(unit.maxHp || 0);
+  const prevMaxMp = Number(unit.maxMp || 0);
+  const prevHp = typeof unit.hp === 'number' ? unit.hp : prevMaxHp;
+  const prevMp = typeof unit.mp === 'number' ? unit.mp : prevMaxMp;
+
+  const computed = computeUnitDerivedStats(unit, equippedMap, catalog);
+
+  unit.maxHp = computed.maxHp;
+  unit.maxMp = computed.maxMp;
+  unit.atk = computed.atk;
+  unit.def = computed.def;
+  unit.agi = computed.agi;
+  unit.mnd = computed.mnd;
+  unit.rec = computed.rec;
+  unit.atkMult = computed.atkMult;
+  unit.effectiveBaseStats = computed.baseStats;
+  unit.resolvedElements = computed.elements;
+
+  if (fullRestore) {
+    unit.hp = unit.maxHp;
+    unit.mp = unit.maxMp;
+  } else if (preserveDelta) {
+    const dHp = unit.maxHp - prevMaxHp;
+    const dMp = unit.maxMp - prevMaxMp;
+    unit.hp = Math.max(1, Math.min(unit.maxHp, Math.round(prevHp + (dHp > 0 ? dHp : 0))));
+    unit.mp = Math.max(0, Math.min(unit.maxMp, Math.round(prevMp + (dMp > 0 ? dMp : 0))));
+  } else {
+    unit.hp = Math.max(0, Math.min(unit.maxHp, Math.round(prevHp)));
+    unit.mp = Math.max(0, Math.min(unit.maxMp, Math.round(prevMp)));
+  }
+
+  return computed;
+}
+
+// =========================================================================
+// B.2.1b: 創角驗證、底值加總、套用玩家資料與 GM 切換職業純函式
+// =========================================================================
+
+export function sanitizeCreationName(rawName) {
+  const cfg = GAME_DATA.creation || {};
+  const maxLen = Number(cfg.maxNameLength || 10);
+  const cleaned = String(rawName ?? '').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return cfg.defaultName || '辛';
+  return cleaned.slice(0, maxLen);
+}
+
+export function validateCreationCrystal(crystalAlloc) {
+  const cfg = GAME_DATA.creation || {};
+  const allowed = cfg.crystalElements || ['earth', 'water', 'fire', 'wind'];
+  const targetTotal = Number(cfg.crystalPointsTotal || 10);
+  if (!crystalAlloc || typeof crystalAlloc !== 'object') {
+    return { valid: false, total: 0, reason: '缺少水晶配置' };
+  }
+  const keys = Object.keys(crystalAlloc);
+  for (const k of keys) {
+    if (!allowed.includes(k)) {
+      return { valid: false, total: 0, reason: `不允許的初始水晶屬性：${k}` };
+    }
+  }
+  let total = 0;
+  for (const el of allowed) {
+    const v = Number(crystalAlloc[el] ?? 0);
+    if (!Number.isInteger(v) || v < 0 || v > targetTotal) {
+      return { valid: false, total, reason: `${el} 點數必須為 0~${targetTotal} 整數` };
+    }
+    total += v;
+  }
+  if (total !== targetTotal) {
+    return { valid: false, total, reason: `水晶總點數必須等於 ${targetTotal}（目前 ${total}）` };
+  }
+  return { valid: true, total, reason: '' };
+}
+
+export function validateCreationStats(statAlloc) {
+  const cfg = GAME_DATA.creation || {};
+  const keys = ['vit', 'str', 'tgh', 'spd', 'mag'];
+  const targetTotal = Number(cfg.statPointsTotal || 30);
+  const minVal = Number(cfg.statMinPerAttr ?? 0);
+  const maxVal = Number(cfg.statMaxPerAttr ?? 15);
+  if (!statAlloc || typeof statAlloc !== 'object') {
+    return { valid: false, total: 0, reason: '缺少初始屬性配點' };
+  }
+  let total = 0;
+  for (const k of keys) {
+    const v = Number(statAlloc[k] ?? 0);
+    if (!Number.isInteger(v) || v < minVal || v > maxVal) {
+      return { valid: false, total, reason: `${k} 必須為 ${minVal}~${maxVal} 整數` };
+    }
+    total += v;
+  }
+  if (total !== targetTotal) {
+    return { valid: false, total, reason: `屬性總點數必須等於 ${targetTotal}（目前 ${total}）` };
+  }
+  return { valid: true, total, reason: '' };
+}
+
+export function computeCreationBaseStats(statAlloc) {
+  const base = GAME_DATA.creation?.creationBaseStats || { vit: 22, str: 14, tgh: 14, spd: 21, mag: 8 };
+  const alloc = statAlloc || { vit: 6, str: 6, tgh: 6, spd: 6, mag: 6 };
+  return {
+    vit: Math.round(Number(base.vit || 0) + Number(alloc.vit || 0)),
+    str: Math.round(Number(base.str || 0) + Number(alloc.str || 0)),
+    tgh: Math.round(Number(base.tgh || 0) + Number(alloc.tgh || 0)),
+    spd: Math.round(Number(base.spd || 0) + Number(alloc.spd || 0)),
+    mag: Math.round(Number(base.mag || 0) + Number(alloc.mag || 0))
+  };
+}
+
+export function validateCreationPayload(payload) {
+  const name = sanitizeCreationName(payload?.name);
+  const cCheck = validateCreationCrystal(payload?.crystalAlloc);
+  if (!cCheck.valid) return { valid: false, reason: cCheck.reason, name };
+  const sCheck = validateCreationStats(payload?.statAlloc);
+  if (!sCheck.valid) return { valid: false, reason: sCheck.reason, name };
+  return { valid: true, reason: '', name };
+}
+
+export function applyCreationToPlayer(playerUnit, payload, equippedMap = null) {
+  if (!playerUnit) return { ok: false, reason: '找不到玩家單位' };
+  const check = validateCreationPayload(payload);
+  if (!check.valid) return { ok: false, reason: check.reason };
+
+  const cleanCrystal = {};
+  (GAME_DATA.creation?.crystalElements || ['earth', 'water', 'fire', 'wind']).forEach((el) => {
+    const v = Number(payload.crystalAlloc[el] || 0);
+    if (v > 0) cleanCrystal[el] = v;
+  });
+
+  const cleanAlloc = {
+    vit: Number(payload.statAlloc.vit || 0),
+    str: Number(payload.statAlloc.str || 0),
+    tgh: Number(payload.statAlloc.tgh || 0),
+    spd: Number(payload.statAlloc.spd || 0),
+    mag: Number(payload.statAlloc.mag || 0)
+  };
+
+  playerUnit.name = check.name;
+  playerUnit.gender = payload.gender === 'female' ? 'female' : 'male';
+  playerUnit.jobId = 'traveler'; // B.2.1b: 創角完成維持旅人（無職）
+  playerUnit.appearance = {
+    ...(GAME_DATA.creation?.defaultAppearance || {}),
+    ...(payload.appearance || {}),
+    gender: playerUnit.gender
+  };
+  playerUnit.innateCrystal = { ...cleanCrystal };
+  playerUnit.crystal = { ...cleanCrystal };
+  playerUnit.creationAlloc = { ...cleanAlloc };
+  // 一次性寫入底值 + 創角分配；後續統一計算不再重複加總
+  playerUnit.baseStats = computeCreationBaseStats(cleanAlloc);
+  playerUnit.allocatedStats = { vit: 0, str: 0, tgh: 0, spd: 0, mag: 0 };
+
+  const derived = applyDerivedStatsToUnit(playerUnit, { fullRestore: true, equippedMap });
+  return { ok: true, derived };
+}
+
+export function switchPlayerJob(playerUnit, jobId, equippedMap = null) {
+  if (!playerUnit) return { ok: false, reason: '找不到玩家單位' };
+  const jobDef = GAME_DATA.jobs?.[jobId];
+  if (!jobDef) return { ok: false, reason: `未知職業：${jobId}` };
+  playerUnit.jobId = jobId;
+  const derived = applyDerivedStatsToUnit(playerUnit, { fullRestore: false, preserveDelta: true, equippedMap });
+  return { ok: true, job: jobDef, derived };
 }

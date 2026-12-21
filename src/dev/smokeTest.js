@@ -1,15 +1,15 @@
 import { BESTIARY_CATALOG, CRYSTAL_CATALOG, GAME_DATA, ITEM_CATALOG, STATUS_META, verifyGameDataPurity } from '../data/gameData.js';
-import { applyGuardDamageReduction, calcCaptureRate, calcCompletionRank } from '../data/rules.js';
+import { applyCreationToPlayer, applyGuardDamageReduction, calcCaptureRate, calcCompletionRank, calcCrystalMultiplier, collectEquipmentModifiers, computeCreationBaseStats, computeUnitDerivedStats, formatHpDisplay, getUnitInnateCrystal, resolveUnitCrystalElements, switchPlayerJob, validateCreationCrystal, validateCreationStats } from '../data/rules.js';
 import { customSpriteRegistry, gameState, qualityState, rt } from '../core/state.js';
 import { CommandDispatcher, debugTestRemotePacket } from '../core/dispatcher.js';
 import { QUALITY_PRESETS, disposeObject3D, getMemoryStats, setQualityTier } from '../scene/threeScene.js';
 import { BATTLE_STAGE_CONFIG } from '../scene/threeScene.js';
 import { computeJoystickVector, resetOverworldJoystick } from '../world/overworld.js';
 import { decideAITeammateAction, formatActionPreview, getCaptainPlannedSealTargetId, getResolvedAIProfile, syncAIPlansForCaptainSeal } from '../battle/ai.js';
-import { moveUnitToStagePos } from '../battle/combat.js';
+import { moveUnitToStagePos, skipBattleEntrance, startBattleEntrance } from '../battle/combat.js';
 import { runBalanceSim } from '../battle/sim.js';
 import { chooseBasicAttackAction, chooseGuardAction, confirmBattleOrderAction, getActiveSkillEntries, getSkillPreviewMeta, setBoostLevel, switchCommandTab } from '../ui/battleUI.js';
-import { OW_MAP_MODES, allocatePlayerStat, continueFreeExploration, equipItem, getCarriedPetSlots, openOverworldMenu, openVictoryModal, resetDualBossChallenge, setOverworldMapMode, setOverworldPartyView, switchCodexTab, switchSettingsTab, useFieldBagItem } from '../ui/menus.js';
+import { OW_MAP_MODES, allocatePlayerStat, continueFreeExploration, equipItem, getCarriedPetSlots, gmSkipCreation, gmSwitchPlayerJob, openOverworldMenu, openVictoryModal, resetDualBossChallenge, setBattleEntranceEnabled, setOverworldMapMode, setOverworldPartyView, switchCodexTab, switchSettingsTab, useFieldBagItem } from '../ui/menus.js';
 
 export function runSmokeTest() {
   const purity = verifyGameDataPurity();
@@ -108,10 +108,10 @@ export function runSmokeTest() {
       name: '9. AI 旅伴決策、職業性格、封印保護與 Boss 蓄力應對 (3.13 隔離實測)',
       pass: (() => {
         const ap = GAME_DATA.aiProfiles;
-        const bProf = typeof getResolvedAIProfile === 'function' ? getResolvedAIProfile('berserker') : null;
-        const tProf = typeof getResolvedAIProfile === 'function' ? getResolvedAIProfile('tactician') : null;
-        const gProf = typeof getResolvedAIProfile === 'function' ? getResolvedAIProfile('guardian') : null;
-        const profileOk = Boolean(ap && ap.defaults && ap.berserker && ap.tactician && ap.guardian) &&
+        const bProf = typeof getResolvedAIProfile === 'function' ? getResolvedAIProfile('axeman') : null;
+        const tProf = typeof getResolvedAIProfile === 'function' ? getResolvedAIProfile('mage') : null;
+        const gProf = typeof getResolvedAIProfile === 'function' ? getResolvedAIProfile('archer') : null;
+        const profileOk = Boolean(ap && ap.defaults && ap.axeman && ap.mage && ap.archer) &&
           Boolean(bProf && bProf.allowDefend === false && bProf.statusReaction?.mode === 'push_through') &&
           Boolean(tProf && tProf.mpReserveRatio === 0.35 && tProf.statusReaction?.mode === 'low_mp') &&
           Boolean(gProf && gProf.healThreshold === 0.68 && gProf.emergencyHealThreshold === 0.40 && gProf.captainOrders?.focusRespectsEmergencyHeal === true) &&
@@ -147,10 +147,10 @@ export function runSmokeTest() {
             if (u.pet) { u.pet.hp = u.pet.maxHp; u.pet.mp = u.pet.maxMp; }
           });
 
-          // (A) 3 職業決策 + 隊長封印保護
+          // (A) 3 職業決策 + 玩家封印保護
           const simPatrol = [
-            { id: 'sim_e1', name: '劇毒仙人掌怪 A', hp: 120, maxHp: 600, shield: 2, maxShield: 4, broken: false, isBoss: false, charging: false, weaknesses: ['axe', 'fire', 'wind', 'bow'], statuses: [] },
-            { id: 'sim_e2', name: '遺跡武裝骸骨 B', hp: 500, maxHp: 600, shield: 4, maxShield: 5, broken: false, isBoss: false, charging: false, weaknesses: ['sword', 'water', 'wind', 'bow'], statuses: [] }
+            { id: 'sim_e1', name: '劇毒仙人掌怪 A', hp: 12, maxHp: 60, shield: 2, maxShield: 4, broken: false, isBoss: false, charging: false, weaknesses: ['axe', 'fire', 'wind', 'bow'], statuses: [] },
+            { id: 'sim_e2', name: '遺跡武裝骸骨 B', hp: 50, maxHp: 60, shield: 4, maxShield: 5, broken: false, isBoss: false, charging: false, weaknesses: ['sword', 'water', 'wind', 'bow'], statuses: [] }
           ];
           rt.enemyState.length = 0;
           simPatrol.forEach(e => rt.enemyState.push(e));
@@ -179,8 +179,8 @@ export function runSmokeTest() {
 
           // (C) Boss 蓄力破盾應對
           const simBoss = [
-            { id: 'sim_boss', name: '荒漠狂暴沙魔 (BOSS)', hp: 2000, maxHp: 3000, shield: 2, maxShield: 12, broken: false, isBoss: true, charging: true, weaknesses: ['axe', 'water', 'bow'], statuses: [] },
-            { id: 'sim_minion', name: '法老侍從', hp: 400, maxHp: 500, shield: 3, maxShield: 3, broken: false, isBoss: false, charging: false, weaknesses: ['fire'], statuses: [] }
+            { id: 'sim_boss', name: '荒漠狂暴沙魔 (BOSS)', hp: 200, maxHp: 300, shield: 2, maxShield: 12, broken: false, isBoss: true, charging: true, weaknesses: ['axe', 'water', 'bow'], statuses: [] },
+            { id: 'sim_minion', name: '法老侍從', hp: 40, maxHp: 50, shield: 3, maxShield: 3, broken: false, isBoss: false, charging: false, weaknesses: ['fire'], statuses: [] }
           ];
           rt.enemyState.length = 0;
           simBoss.forEach(e => rt.enemyState.push(e));
@@ -277,6 +277,180 @@ export function runSmokeTest() {
           Boolean(memStats && typeof memStats.geometries === 'number');
       })(),
       detail: '高／中／低三級畫質即時生效並隔離復原、disposeObject3D 與 Dev-only FPS HUD 就緒'
+    },
+    {
+      name: '13. B.2.1a3 統一能力整數化、6 職業成長率、光暗雙克、UI 零「隊長」與水晶裝備欄接口',
+      pass: (() => {
+        const sys = GAME_DATA.rules?.statSystem;
+        const requiredJobs = ['swordsman', 'archer', 'mage', 'monk', 'axeman', 'traveler'];
+        const jobsOk = Boolean(sys && sys.jobGrowthRates) &&
+          requiredJobs.every(k => {
+            const g = sys.jobGrowthRates[k];
+            return g && ['vit', 'str', 'tgh', 'spd', 'mag'].every(sk => typeof g[sk] === 'number' && g[sk] > 0);
+          });
+
+        // 光暗雙克判定（光克暗 > 1.0 且 暗克光 > 1.0）
+        const lightVsDark = calcCrystalMultiplier({ light: 10 }, { dark: 10 });
+        const darkVsLight = calcCrystalMultiplier({ dark: 10 }, { light: 10 });
+        const lightDarkOk = lightVsDark > 1.0 && darkVsLight > 1.0 &&
+          Array.isArray(GAME_DATA.crystals?.elements) &&
+          GAME_DATA.crystals.elements.includes('light') &&
+          GAME_DATA.crystals.elements.includes('dark') &&
+          Array.isArray(GAME_DATA.crystals?.innateSelectableElements) &&
+          GAME_DATA.crystals.innateSelectableElements.length === 4;
+
+        // UI 文案零「隊長」殘留檢查
+        const bodyText = typeof document !== 'undefined' && document.body ? (document.body.innerText || '') : '';
+        const ariaHasCaptain = typeof document !== 'undefined'
+          ? Array.from(document.querySelectorAll('[aria-label],[title]')).some(el =>
+              (el.getAttribute('aria-label') || '').includes('隊長') ||
+              (el.getAttribute('title') || '').includes('隊長'))
+          : false;
+        const uiNoCaptainOk = !bodyText.includes('隊長') && !ariaHasCaptain;
+
+        // 三層裝備修正接口＋水晶裝備欄（未裝＝天生分配；裝上測試水晶＝正確加總且不改 innateCrystal；除下＝完整還原）
+        const p1 = rt.partyState[0];
+        const eqSchemaOk = Boolean(GAME_DATA.equipment?.reservedSlots?.includes('crystal') &&
+          GAME_DATA.equipment?.crystalItemSchema &&
+          'crystal' in (gameState.equipment || {}));
+        let crystalEquipOk = false;
+        if (p1 && eqSchemaOk) {
+          const innateBefore = JSON.stringify(getUnitInnateCrystal(p1));
+          const emptyEq = { ...gameState.equipment, crystal: null };
+          const emptyResolved = resolveUnitCrystalElements(p1, emptyEq);
+          const emptyMatchesInnate = JSON.stringify(emptyResolved) === innateBefore;
+
+          const mockCrystal = {
+            id: '__test_crystal__',
+            name: '測試光火水晶',
+            slot: 'crystal',
+            elemBonus: { fire: 3, light: 2 },
+            bonus: { maxMp: 1 }
+          };
+          const mockCatalog = { ...GAME_DATA.equipment.catalog, __test_crystal__: mockCrystal };
+          const equippedMap = { ...gameState.equipment, crystal: '__test_crystal__' };
+          const mods = collectEquipmentModifiers(equippedMap, mockCatalog);
+          const withCrystalResolved = resolveUnitCrystalElements(p1, equippedMap, mockCatalog);
+          const innateUntouched = JSON.stringify(getUnitInnateCrystal(p1)) === innateBefore;
+          const baseFire = getUnitInnateCrystal(p1).fire || 0;
+          const addedOk = (withCrystalResolved.fire === baseFire + 3) &&
+            (withCrystalResolved.light === 2) &&
+            mods.crystalElemBonus.fire === 3 &&
+            mods.crystalElemBonus.light === 2;
+
+          const unequippedResolved = resolveUnitCrystalElements(p1, emptyEq, mockCatalog);
+          const restoredOk = JSON.stringify(unequippedResolved) === innateBefore;
+
+          const derivedProbe = computeUnitDerivedStats(p1, emptyEq);
+          const intKeys = ['maxHp', 'maxMp', 'atk', 'def', 'agi', 'mnd', 'rec'];
+          const derivedOk = derivedProbe &&
+            intKeys.every(k => Number.isInteger(derivedProbe[k])) &&
+            typeof derivedProbe.atkMult === 'number' && !Number.isNaN(derivedProbe.atkMult);
+
+          const partyIntOk = rt.partyState.every(u => {
+            const eq = (u.id === 'p1' && !u.isAI) ? gameState.equipment : null;
+            const d = computeUnitDerivedStats(u, eq);
+            const petOk = !u.pet || intKeys.every(k => Number.isInteger(computeUnitDerivedStats(u.pet, null)[k]));
+            return intKeys.every(k => Number.isInteger(d[k]) && Number.isInteger(u[k] ?? d[k])) && petOk;
+          });
+          const enemyIntOk = Object.values(GAME_DATA.formations || {}).every(fm =>
+            (Array.isArray(fm) ? fm : (fm.enemies || [])).every(e => {
+              const d = computeUnitDerivedStats(e, null);
+              return intKeys.every(k => Number.isInteger(d[k])) && Number.isInteger(e.hp) && Number.isInteger(e.maxHp) && Number.isInteger(e.agi);
+            })
+          );
+          const scaleOk = p1.maxHp >= 100 && p1.maxHp <= 200 && formatHpDisplay(0.4) === 1 && formatHpDisplay(0) === 0;
+          crystalEquipOk = emptyMatchesInnate && innateUntouched && addedOk && restoredOk && derivedOk && partyIntOk && enemyIntOk && scaleOk;
+        }
+
+        return jobsOk && lightDarkOk && uiNoCaptainOk && eqSchemaOk && crystalEquipOk;
+      })(),
+      detail: '6 職業成長率、光暗雙克 (>1.0)、UI 零「隊長」、全體衍生屬性整數化與水晶欄空/裝/卸還原 PASS'
+    },
+    {
+      name: '14. B.2.1b 開局創角四步配點驗證、均衡基線、五大職業資料層、旅伴正式職業與 GM 接口',
+      pass: (() => {
+        const badTotal = validateCreationStats({ vit: 10, str: 10, tgh: 5, spd: 0, mag: 0 });
+        const badOver = validateCreationStats({ vit: 16, str: 14, tgh: 0, spd: 0, mag: 0 });
+        const goodBal = validateCreationStats({ vit: 6, str: 6, tgh: 6, spd: 6, mag: 6 });
+        const statValOk = !badTotal.valid && !badOver.valid && goodBal.valid;
+
+        const balBase = computeCreationBaseStats({ vit: 6, str: 6, tgh: 6, spd: 6, mag: 6 });
+        const baseExactOk = balBase.vit === 28 && balBase.str === 20 && balBase.tgh === 20 && balBase.spd === 27 && balBase.mag === 14;
+        const probe = JSON.parse(JSON.stringify(GAME_DATA.party[0]));
+        const appRes = applyCreationToPlayer(probe, {
+          name: '測試旅人',
+          gender: 'female',
+          appearance: { gender: 'female', hairStyle: 'long', hairColor: '#3a7ca5', outfitColor: '#2e7d5b', skinColor: '#ffdbb8' },
+          crystalAlloc: { earth: 0, water: 5, fire: 5, wind: 0 },
+          statAlloc: { vit: 6, str: 6, tgh: 6, spd: 6, mag: 6 }
+        }, GAME_DATA.equipment.startingEquipped);
+        const d1 = computeUnitDerivedStats(probe, GAME_DATA.equipment.startingEquipped);
+        const d2 = computeUnitDerivedStats(probe, GAME_DATA.equipment.startingEquipped);
+        const noDoubleAddOk = Boolean(appRes.ok) && probe.jobId === 'traveler' &&
+          d1.maxHp === 136 && d1.maxMp === 21 && d1.atk === 23 && d1.def === 22 && d1.agi === 11 && d1.mnd === 15 && d1.rec === 21 &&
+          d1.maxHp === d2.maxHp && d1.maxMp === d2.maxMp && d1.atk === d2.atk;
+
+        const badLight = validateCreationCrystal({ earth: 0, water: 5, fire: 0, wind: 0, light: 5 });
+        const badSum = validateCreationCrystal({ earth: 2, water: 2, fire: 2, wind: 2 });
+        const goodCrys = validateCreationCrystal({ earth: 2, water: 3, fire: 3, wind: 2 });
+        const crysValOk = !badLight.valid && !badSum.valid && goodCrys.valid;
+
+        const jobs = GAME_DATA.jobs || {};
+        const reqJobs = ['traveler', 'swordsman', 'archer', 'mage', 'monk', 'axeman'];
+        const jobsDataOk = reqJobs.every(k => {
+          const j = jobs[k];
+          return j && j.name && j.roleDesc && j.growthRates && Array.isArray(j.allowedWeapons) && j.skillRestrictions;
+        }) && jobs.monk.roleDesc.includes('補血') && jobs.monk.roleDesc.includes('光屬');
+
+        const apKeys = Object.keys(GAME_DATA.aiProfiles || {});
+        const noOldAiNames = !apKeys.includes('berserker') && !apKeys.includes('tactician') && !apKeys.includes('guardian');
+        const compJobsOk = GAME_DATA.party[1]?.jobId === 'axeman' && GAME_DATA.party[1]?.aiType === 'axeman' &&
+          GAME_DATA.party[2]?.jobId === 'mage' && GAME_DATA.party[2]?.aiType === 'mage' &&
+          GAME_DATA.party[3]?.jobId === 'archer' && GAME_DATA.party[3]?.aiType === 'archer' && noOldAiNames;
+
+        const p1 = rt.partyState[0];
+        const origJob = p1?.jobId || 'traveler';
+        const swRes = switchPlayerJob(probe, 'mage', GAME_DATA.equipment.startingEquipped);
+        const gmOk = typeof gmSkipCreation === 'function' && typeof gmSwitchPlayerJob === 'function' &&
+          Boolean(swRes.ok && probe.jobId === 'mage') && p1?.jobId === origJob;
+
+        return statValOk && baseExactOk && noDoubleAddOk && crysValOk && jobsDataOk && compJobsOk && gmOk;
+      })(),
+      detail: '創角 30/15 配點、均衡基線不重複加總、10 點四屬水晶、六職業資料層、旅伴正式職業與 GM 接口 PASS'
+    },
+    {
+      name: '15. B.2.1c 戰鬥入場演出、跳過即時歸位、演出開關與陣位一致驗證',
+      pass: (() => {
+        const cfg = GAME_DATA.rules?.battleEntrance;
+        const cfgOk = Boolean(cfg && cfg.normalDurationMs >= 1200 && cfg.normalDurationMs <= 1800 && cfg.bossDurationMs <= 2500);
+
+        // 測試設定開關切換並復原
+        const origFlag = gameState.settings?.battleEntranceEnabled !== false;
+        const offOk = setBattleEntranceEnabled(false) === false && gameState.settings.battleEntranceEnabled === false;
+        const onOk = setBattleEntranceEnabled(true) === true && gameState.settings.battleEntranceEnabled === true;
+        setBattleEntranceEnabled(origFlag);
+
+        // 隔離測試：啟動入場演出 -> 檢查鎖定與位移 -> 呼叫 skipBattleEntrance -> 驗證精準歸位至 basePos
+        const origExecuting = rt.isExecuting;
+        const origDesiredCam = rt.desiredCamPos.clone();
+        startBattleEntrance(false, '');
+        const activeOk = Boolean(rt.battleEntrance && rt.battleEntrance.active === true && rt.isExecuting === true);
+        const p1 = rt.partyState[0];
+        const offsetAppliedOk = Boolean(p1 && p1.mesh && p1.basePos && p1.mesh.position.distanceTo(p1.basePos) > 1.0);
+        const skipped = skipBattleEntrance();
+        const afterClearOk = skipped === true && rt.battleEntrance === null && rt.isExecuting === false;
+        const allSnappedOk = rt.partyState.every(p => {
+          const selfOk = !p.mesh || !p.basePos || p.mesh.position.distanceTo(p.basePos) < 1e-4;
+          const petOk = !p.pet || !p.pet.mesh || !p.pet.basePos || p.pet.mesh.position.distanceTo(p.pet.basePos) < 1e-4;
+          return selfOk && petOk;
+        }) && rt.enemyState.every(e => !e.mesh || !e.basePos || e.mesh.position.distanceTo(e.basePos) < 1e-4);
+
+        rt.isExecuting = origExecuting;
+        rt.desiredCamPos.copy(origDesiredCam);
+        return cfgOk && offOk && onOk && activeOk && offsetAppliedOk && afterClearOk && allSnappedOk;
+      })(),
+      detail: '入場參數合規、開關即時生效、演出鎖定與點擊/按鍵跳過精準歸位至陣位 PASS'
     }
   ];
 

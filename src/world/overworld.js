@@ -101,7 +101,7 @@ export function createDesertZoneMaterials() {
   };
 }
 
-// 任務 3.16：僅初始化一次的探索 4 人小隊與隊長火把（跨區域共用，不隨切區 dispose）
+// 任務 3.16：僅初始化一次的探索 4 人小隊與玩家火把（跨區域共用，不隨切區 dispose）
 export function initOverworldPartyAndTorch() {
   const spawnPos = gridToWorld(...GAME_DATA.world.zones.desert.spawnGrid);
   gameState.playerOverworldPos = { x: spawnPos.x, z: spawnPos.z };
@@ -634,7 +634,7 @@ export function updateOverworldZoneHUD() {
   if (nameEl) nameEl.innerText = isDun ? '🕯️ 幽暗地下遺跡' : '🏜️ 荒漠前哨營地';
   if (subEl) {
     subEl.innerHTML = isDun
-      ? '🔥 隊長火把照明中 · 尋找東西密室寶箱<br>北方神殿駐守【遺跡暗黑法老 BOSS】'
+      ? '🔥 玩家火把照明中 · 尋找東西密室寶箱<br>北方神殿駐守【遺跡暗黑法老 BOSS】'
       : 'WASD / 方向鍵探索 · 4 人蛇行跟隨<br>北方石門可進入【幽暗地下遺跡】';
   }
   if (warpBtn) warpBtn.innerText = isDun ? '☀️ 返回荒漠營地' : '🌀 傳送至暗黑遺跡';
@@ -714,7 +714,7 @@ export async function enterZone(targetZone, spawnCol, spawnRow) {
   rt.isTransitioning = false;
 
   if (targetZone === 'dungeon') {
-    hooks.showBanner('🕯️ 踏入【幽暗地下遺跡】！隊長已點燃隨身暖光火把，小心暗影幽靈與古代石魔像！');
+    hooks.showBanner('🕯️ 踏入【幽暗地下遺跡】！玩家已點燃隨身暖光火把，小心暗影幽靈與古代石魔像！');
   } else {
     hooks.showBanner('☀️ 已返回【荒漠前哨營地】！可於營火免費回 HP 或補充道具。');
   }
@@ -1341,7 +1341,7 @@ export async function returnToOverworld(victory = false, defeatedParty = false) 
   flash.classList.add('active');
   await new Promise(r => setTimeout(r, 220));
 
-  // 將隊長出戰寵物目前血魔、等級經驗與忠誠度統一同步回寵物背包
+  // 將玩家出戰寵物目前血魔、等級經驗與忠誠度統一同步回寵物背包
   syncActivePetToBag();
   // 清除全隊戰鬥異常狀態與殘留增幅
   rt.partyState.forEach(p => {

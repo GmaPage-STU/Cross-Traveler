@@ -58,4 +58,14 @@ export function bindDelegatedEvents() {
     const fn = actions[name];
     if (typeof fn === 'function') fn(event, changeEl);
   });
+
+  document.addEventListener('input', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const inputEl = target.closest('[data-input]');
+    if (!inputEl) return;
+    const name = inputEl.dataset.input;
+    const fn = actions[name];
+    if (typeof fn === 'function') fn(event, inputEl);
+  });
 }

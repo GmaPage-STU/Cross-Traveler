@@ -1095,7 +1095,7 @@
   }
 
   /* =====================================================================
-     左下角主控指令面板 (P1 隊長 + 寵物/二動，不遮擋中央舞台)
+     左下角主控指令面板 (P1 玩家 + 寵物/二動，不遮擋中央舞台)
      ===================================================================== */
   /* 任務 3.12B.1：八方旅人參考圖右側直排指令選單＋左側疊層二段式浮窗（完全讓出左半敵人舞台） */
   .command-drawer {
@@ -1587,7 +1587,7 @@
     line-height: 1.25;
   }
 
-  /* Sprint 1B: 隊長專屬封印卡指令列 */
+  /* Sprint 1B: 玩家專屬封印卡指令列 */
   .seal-action-row {
     margin-top: 6px;
     padding-top: 6px;
@@ -4623,3 +4623,405 @@
     }
   }
 
+
+/* B.2.1b: 正式職業 AI 標籤樣式 */
+.ai-badge.axeman { background: #5a1818; color: #ffab91; border-color: #ff5252; }
+.ai-badge.mage { background: #1a2d5a; color: #90caf9; border-color: #42a5f5; }
+.ai-badge.archer { background: #1b4d3e; color: #a5d6a7; border-color: #66bb6a; }
+
+/* B.2.1b: 開局四步創角視窗（桌面 1280x720 & 手機 390x844 單行按鈕無換行） */
+.creation-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 950;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  background: radial-gradient(circle at 50% 30%, rgba(22, 32, 52, 0.88), rgba(8, 11, 18, 0.96));
+  backdrop-filter: blur(6px);
+}
+.creation-overlay.open {
+  display: flex;
+}
+.creation-card {
+  width: min(620px, 100%);
+  max-height: min(92vh, 720px);
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(180deg, rgba(20, 27, 42, 0.98), rgba(12, 16, 26, 0.99));
+  border: 1.5px solid rgba(212, 175, 55, 0.72);
+  border-radius: 12px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.85);
+  overflow: hidden;
+  color: #eceff1;
+}
+.creation-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid rgba(212, 175, 55, 0.28);
+  background: rgba(14, 19, 30, 0.8);
+}
+.creation-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.creation-title {
+  font-size: 15px;
+  font-weight: 800;
+  color: #ffd54f;
+  white-space: nowrap;
+}
+.creation-step-badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: #80deea;
+  background: rgba(0, 229, 255, 0.12);
+  border: 1px solid rgba(128, 222, 234, 0.35);
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+.creation-gm-btn {
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(144, 164, 174, 0.45);
+  background: rgba(38, 50, 56, 0.75);
+  color: #cfd8dc;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.creation-gm-btn:hover {
+  border-color: #ffd54f;
+  color: #ffd54f;
+}
+.creation-stepper {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  padding: 8px 14px;
+  background: rgba(10, 14, 22, 0.65);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.creation-step-pill {
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 4px;
+  border-radius: 6px;
+  color: #90a4ae;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.creation-step-pill.active {
+  color: #ffd54f;
+  background: rgba(212, 175, 55, 0.18);
+  border-color: rgba(255, 213, 79, 0.7);
+}
+.creation-step-pill.done {
+  color: #a5d6a7;
+  border-color: rgba(105, 240, 174, 0.45);
+}
+.creation-body {
+  padding: 12px 14px;
+  overflow-y: auto;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.creation-notice {
+  font-size: 11px;
+  color: #ffe082;
+  background: rgba(255, 193, 7, 0.12);
+  border: 1px dashed rgba(255, 213, 79, 0.45);
+  border-radius: 6px;
+  padding: 6px 9px;
+  line-height: 1.45;
+}
+.creation-section-label {
+  font-size: 12px;
+  font-weight: 800;
+  color: #ffd54f;
+  margin-bottom: 4px;
+}
+.creation-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.creation-choice-btn {
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid rgba(144, 164, 174, 0.4);
+  background: rgba(24, 32, 48, 0.85);
+  color: #e0e0e0;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  line-height: 1.2;
+}
+.creation-choice-btn.active {
+  border-color: #ffd54f;
+  background: rgba(140, 102, 34, 0.72);
+  color: #fff8e1;
+  box-shadow: 0 0 8px rgba(255, 213, 79, 0.28);
+}
+.creation-name-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1.5px solid rgba(128, 222, 234, 0.5);
+  background: rgba(10, 15, 24, 0.92);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 700;
+  outline: none;
+}
+.creation-name-input:focus {
+  border-color: #ffd54f;
+}
+.creation-appearance-layout {
+  display: grid;
+  grid-template-columns: 128px 1fr;
+  gap: 12px;
+  align-items: start;
+}
+.creation-preview-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 8px;
+  background: radial-gradient(circle at 50% 45%, rgba(255, 213, 79, 0.16), rgba(10, 14, 24, 0.9));
+  border: 1px solid rgba(255, 213, 79, 0.35);
+  border-radius: 8px;
+}
+.creation-preview-canvas {
+  width: 96px;
+  height: 96px;
+  image-rendering: pixelated;
+}
+.creation-swatch-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.creation-swatch-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  cursor: pointer;
+  padding: 0;
+}
+.creation-swatch-btn.active {
+  border-color: #ffd54f;
+  box-shadow: 0 0 0 2px rgba(255, 213, 79, 0.45);
+}
+.creation-alloc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.creation-alloc-row {
+  display: grid;
+  grid-template-columns: 82px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(18, 25, 38, 0.78);
+  border: 1px solid rgba(144, 164, 174, 0.24);
+}
+.creation-alloc-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.creation-step-btn {
+  width: 28px;
+  height: 26px;
+  border-radius: 5px;
+  border: 1px solid rgba(128, 222, 234, 0.45);
+  background: rgba(24, 42, 58, 0.85);
+  color: #e0f7fa;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  padding: 0;
+  line-height: 1;
+}
+.creation-step-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.creation-alloc-val {
+  min-width: 24px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 800;
+  color: #ffd54f;
+}
+.creation-derived-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.creation-derived-pill {
+  background: rgba(14, 20, 32, 0.86);
+  border: 1px solid rgba(128, 222, 234, 0.28);
+  border-radius: 6px;
+  padding: 5px 6px;
+  text-align: center;
+  font-size: 11px;
+  color: #b0bec5;
+  white-space: nowrap;
+}
+.creation-derived-pill strong {
+  display: block;
+  font-size: 13px;
+  color: #ffffff;
+}
+.creation-hint-box {
+  font-size: 11px;
+  color: #b2ebf2;
+  background: rgba(0, 151, 167, 0.14);
+  border: 1px solid rgba(128, 222, 234, 0.3);
+  border-radius: 6px;
+  padding: 6px 9px;
+  line-height: 1.45;
+}
+.creation-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid rgba(212, 175, 55, 0.25);
+  background: rgba(12, 16, 26, 0.9);
+}
+.creation-nav-btn {
+  padding: 7px 14px;
+  border-radius: 7px;
+  border: 1px solid rgba(144, 164, 174, 0.5);
+  background: rgba(30, 40, 56, 0.9);
+  color: #eceff1;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.creation-nav-btn.primary {
+  border-color: #ffd54f;
+  background: linear-gradient(180deg, rgba(168, 122, 34, 0.95), rgba(112, 78, 18, 0.95));
+  color: #fffde7;
+}
+.creation-nav-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.gm-job-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  justify-content: flex-end;
+}
+.gm-job-btn {
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(144, 164, 174, 0.45);
+  background: rgba(24, 34, 48, 0.85);
+  color: #cfd8dc;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.gm-job-btn.active {
+  border-color: #ffd54f;
+  background: rgba(140, 102, 34, 0.8);
+  color: #fff8e1;
+}
+@media (max-width: 520px) {
+  .creation-overlay { padding: 8px; }
+  .creation-card { max-height: 94vh; }
+  .creation-appearance-layout { grid-template-columns: 1fr; }
+  .creation-preview-box { flex-direction: row; justify-content: center; }
+  .creation-preview-canvas { width: 76px; height: 76px; }
+  .creation-derived-grid { grid-template-columns: repeat(4, 1fr); gap: 4px; }
+  .creation-choice-btn { padding: 5px 9px; font-size: 11px; }
+}
+
+/* B.2.1c: 戰鬥入場演出橫額與指令鎖定（不遮敵人、可隨時跳過） */
+body.battle-entrance-active #command-drawer,
+body.battle-entrance-active .bottom-action-bar,
+body.battle-entrance-active #battle-orders-menu,
+body.battle-entrance-active #cmd-stage1-popover,
+body.battle-entrance-active #cmd-stage2-popover,
+body.battle-entrance-active #battle-banner {
+  display: none !important;
+  pointer-events: none !important;
+}
+.battle-entrance-banner {
+  position: fixed;
+  top: 58px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-10px);
+  z-index: 420;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 8px 26px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, rgba(16, 22, 36, 0.25), rgba(16, 22, 36, 0.92) 20%, rgba(16, 22, 36, 0.92) 80%, rgba(16, 22, 36, 0.25));
+  border-top: 1.5px solid rgba(255, 213, 79, 0.72);
+  border-bottom: 1.5px solid rgba(255, 213, 79, 0.72);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.58);
+  pointer-events: auto;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.battle-entrance-banner.open {
+  display: flex;
+  animation: entranceBannerIn 0.22s ease-out forwards;
+}
+.battle-entrance-banner.boss {
+  background: linear-gradient(90deg, rgba(54, 14, 14, 0.35), rgba(74, 18, 18, 0.94) 20%, rgba(74, 18, 18, 0.94) 80%, rgba(54, 14, 14, 0.35));
+  border-color: rgba(255, 112, 67, 0.9);
+  box-shadow: 0 10px 30px rgba(255, 61, 0, 0.38);
+}
+.battle-entrance-title {
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 1px;
+  color: #ffe082;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.9);
+}
+.battle-entrance-banner.boss .battle-entrance-title {
+  color: #ffab91;
+  font-size: 18px;
+}
+.battle-entrance-skip-hint {
+  font-size: 10px;
+  color: rgba(207, 216, 220, 0.86);
+  letter-spacing: 0.4px;
+}
+@keyframes entranceBannerIn {
+  from { opacity: 0; transform: translateX(-50%) translateY(-16px) scale(0.96); }
+  to   { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}

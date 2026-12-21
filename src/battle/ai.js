@@ -236,7 +236,7 @@ export function decideAITeammateAction(p, forcedTargetId = null, options = {}) {
   const rngFn = typeof options.rng === 'function' ? options.rng : Math.random;
   const isBossBattle = aliveEnemies.some(e => e.isBoss);
   const mpReserveRatio = isBossBattle ? (profile.bossMpReserveRatio ?? 0.05) : (profile.mpReserveRatio ?? 0.20);
-  const mpFloor = Math.floor((p.maxMp || 100) * mpReserveRatio);
+  const mpFloor = Math.round((p.maxMp || 10) * mpReserveRatio);
 
   const sealTargetId = options.sealTargetId !== undefined ? options.sealTargetId : getCaptainPlannedSealTargetId();
   const sealActive = Boolean(profile.sealProtection?.enabled && sealTargetId && aliveEnemies.some(e => e.id === sealTargetId));
@@ -290,7 +290,7 @@ export function decideAITeammateAction(p, forcedTargetId = null, options = {}) {
     };
   };
 
-  // --- 決策優先序 1：緊急補血（守護型在集火號令下仍保留危急救場個性） ---
+  // --- 決策優先序 1：緊急補血（弓箭手在集火號令下仍保留危急救場個性） ---
   const isEmergencyHeal = canHeal && profile.emergencyHealThreshold > 0 && lowestAllyRatio < profile.emergencyHealThreshold;
   const isNormalHeal = canHeal && profile.healThreshold > 0 && lowestAllyRatio < profile.healThreshold;
   if (isEmergencyHeal && (!forcedTargetId || profile.captainOrders?.focusRespectsEmergencyHeal)) {
@@ -298,7 +298,7 @@ export function decideAITeammateAction(p, forcedTargetId = null, options = {}) {
     return submitSingleOrDual(healSkill, healSkill, (safeCandidates[0] || aliveEnemies[0]).id, boostLv, 'heal', 'emergencyHeal');
   }
 
-  // --- 決策優先序 2：封印保護且場上無其他安全目標（避免誤殺隊長要收服的魔物） ---
+  // --- 決策優先序 2：封印保護且場上無其他安全目標（避免誤殺玩家要收服的魔物） ---
   if (sealActive && safeCandidates.length === 0) {
     if (profile.sealProtection?.fallbackAction === 'heal' && canHeal && lowestAllyRatio < 0.92) {
       return submitSingleOrDual(healSkill, healSkill, sealTargetId, 0, 'heal', 'heal');
@@ -307,12 +307,12 @@ export function decideAITeammateAction(p, forcedTargetId = null, options = {}) {
     return submitSingleOrDual(guardSk, guardSk, sealTargetId, 0, 'defend', 'sealProtectHold');
   }
 
-  // --- 決策優先序 3：守護型在非集火號令下的一般補血 ---
+  // --- 決策優先序 3：弓箭手在非集火號令下的一般補血 ---
   if (isNormalHeal && !forcedTargetId) {
     return submitSingleOrDual(healSkill, healSkill, (safeCandidates[0] || aliveEnemies[0]).id, 0, 'heal', 'heal');
   }
 
-  // --- 決策優先序 4：異常狀態性格反應（守護型優先自保＋求援台詞） ---
+  // --- 決策優先序 4：異常狀態性格反應（弓箭手優先自保＋求援台詞） ---
   if (hasAilment && profile.statusReaction?.mode === 'self_preserve') {
     const selfRatio = p.hp / Math.max(1, p.maxHp);
     if (canHeal && selfRatio < (profile.statusReaction.selfPreserveHpRatio || 0.72)) {
@@ -352,7 +352,7 @@ export function decideAITeammateAction(p, forcedTargetId = null, options = {}) {
     }
   }
 
-  // --- 決策優先序 6：低血量自保防禦（僅允許防禦的職業，狂戰 allowDefend=false 永不防禦） ---
+  // --- 決策優先序 6：低血量自保防禦（僅允許防禦的職業，戰斧 allowDefend=false 永不防禦） ---
   const selfHpRatio = p.hp / Math.max(1, p.maxHp);
   if (profile.allowDefend && profile.defendLowHpRatio > 0 && selfHpRatio < profile.defendLowHpRatio && !forcedTargetId) {
     const guardSk = buildAIGuardSkill(false);
@@ -495,7 +495,7 @@ export function maxBoostAll() {
       }
     }
   });
-  hooks.showBanner('🔥 隊長號令：全員 BP 最大增幅，準備一波爆發！');
+  hooks.showBanner('🔥 玩家號令：全員 BP 最大增幅，準備一波爆發！');
   hooks.renderPartyPanel();
   hooks.renderCommandDrawer();
 }
@@ -511,7 +511,7 @@ export function focusWeakestEnemy() {
     });
     rerollAllAIPlans(rt.currentTargetId);
     hooks.syncBattleTargetMarker(0);
-    hooks.showBanner(`📣 隊長號令：全隊集火破盾【${alive[0].name}】！`);
+    hooks.showBanner(`📣 玩家號令：全隊集火破盾【${alive[0].name}】！`);
     hooks.renderCommandDrawer();
   }
 }

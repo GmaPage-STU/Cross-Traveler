@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BESTIARY_CATALOG, ITEM_CATALOG, STATUS_META } from '../data/gameData.js';
-import { GAME_RULES, PIXEL_ICONS, calcCaptureRate, ensureStatuses, formatCrystalLabel, getHpBarStateClass, getPixelIcon, hasAnyStatus, soundFX } from '../data/rules.js';
+import { GAME_RULES, PIXEL_ICONS, calcCaptureRate, ensureStatuses, formatCrystalLabel, formatHpDisplay, formatMpDisplay, formatStatDisplay, getHpBarStateClass, getPixelIcon, hasAnyStatus, soundFX } from '../data/rules.js';
 import { hooks } from '../core/hooks.js';
 import { customSpriteRegistry, gameState, rt, syncActivePetToBag } from '../core/state.js';
 import { CommandDispatcher } from '../core/dispatcher.js';
@@ -113,7 +113,7 @@ export function renderPartyPanel() {
     const crystalTag = `<span class="crystal-pill ${!p.isAI ? 'player-crystal' : ''}" title="10點屬性水晶">${formatCrystalLabel(p.crystalId)}</span>`;
     const expPct = Math.min(100, Math.round(((p.exp || 0) / (p.nextExp || 100)) * 100));
 
-    // Sprint 1B: 隊長擁有 2 隻以上寵物時顯示即時換寵下拉選單
+    // Sprint 1B: 玩家擁有 2 隻以上寵物時顯示即時換寵下拉選單
     const petSwitcherHTML = (!p.isAI && gameState.capturedPets.length > 1)
       ? `<select class="pet-select" data-stop-prop="1" data-change="switchPlayerPet" title="切換出戰寵物">
           ${gameState.capturedPets.map(cp => `<option value="${cp.id}" ${cp.id === p.pet.id ? 'selected' : ''}>🐾 ${cp.name}</option>`).join('')}
@@ -129,9 +129,9 @@ export function renderPartyPanel() {
           <span class="lv-badge">Lv.${p.pet.lv || 1}</span>
         </div>
         ${renderStatusBadges(p.pet)}
-        <div class="stat-line"><span class="stat-label">HP</span><span class="hp-val">${p.pet.hp}</span></div>
+        <div class="stat-line"><span class="stat-label">HP</span><span class="hp-val">${formatHpDisplay(p.pet.hp)}</span></div>
         <div class="bar-bg hp-bar-bg"><div class="hp-fill ${getHpBarStateClass(p.pet.hp, p.pet.maxHp)}" style="width:${(p.pet.hp / p.pet.maxHp) * 100}%"></div></div>
-        <div class="stat-line"><span class="stat-label">MP</span><span class="mp-val">${p.pet.mp}</span></div>
+        <div class="stat-line"><span class="stat-label">MP</span><span class="mp-val">${formatMpDisplay(p.pet.mp)}</span></div>
         <div class="bar-bg"><div class="mp-fill" style="width:${(p.pet.mp / p.pet.maxMp) * 100}%"></div></div>
         <div class="exp-bar-bg" title="寵物 EXP ${p.pet.exp || 0}/${p.pet.nextExp || 100}"><div class="exp-fill" style="width:${petExpPct}%"></div></div>
       </div>
@@ -159,14 +159,14 @@ export function renderPartyPanel() {
       cmdText = '🗺️ 探索跟隨 · ⚔️ 單人二動待命';
     }
 
-    // Sprint 3: AI 隊員固定寵物與編制，僅玩家隊長可切換收寵/喚寵
+    // Sprint 3: AI 隊員固定寵物與編制，僅玩家玩家可切換收寵/喚寵
     const rightActionBtn = !p.isAI
       ? `<button class="toggle-pet-btn" data-stop-prop="1" data-action="togglePetMode" data-arg="${idx}" data-arg-type="number">${p.hasPet ? '收寵(二動)' : '喚出寵物'}</button>`
       : `<span class="ai-lock-tag">🔒 AI 固定</span>`;
 
     const isMobileExpanded = isBattleMode && gameState.ui && gameState.ui.mobilePartyExpandedIdx === idx;
     const petHpBarMobileHTML = (p.hasPet && p.pet)
-      ? `<div class="mobile-pet-hp-bar" title="寵物 ${p.pet.name} HP ${p.pet.hp}/${p.pet.maxHp}"><span class="mobile-pet-mini-label">${p.pet.name} ${p.pet.hp}/${p.pet.maxHp}</span><div class="mobile-pet-hp-track"><div class="mobile-pet-hp-fill ${getHpBarStateClass(p.pet.hp, p.pet.maxHp)}" style="width:${Math.max(0, Math.min(100, (p.pet.hp / Math.max(1, p.pet.maxHp)) * 100))}%"></div></div></div>`
+      ? `<div class="mobile-pet-hp-bar" title="寵物 ${p.pet.name} HP ${formatHpDisplay(p.pet.hp)}/${formatStatDisplay(p.pet.maxHp)}"><span class="mobile-pet-mini-label">${p.pet.name} ${formatHpDisplay(p.pet.hp)}/${formatStatDisplay(p.pet.maxHp)}</span><div class="mobile-pet-hp-track"><div class="mobile-pet-hp-fill ${getHpBarStateClass(p.pet.hp, p.pet.maxHp)}" style="width:${Math.max(0, Math.min(100, (p.pet.hp / Math.max(1, p.pet.maxHp)) * 100))}%"></div></div></div>`
       : '';
     return `
       <div class="party-row ${isRowActive ? 'selecting' : ''} ${isMobileExpanded ? 'mobile-expanded' : ''}" data-action="selectRowUnit" data-arg="${idx}" data-arg-type="number">
@@ -181,10 +181,10 @@ export function renderPartyPanel() {
           </div>
           ${renderStatusBadges(p)}
           <div class="bp-dots">${bpDots}</div>
-          <div class="stat-line"><span class="stat-label">HP</span><span class="hp-val">${p.hp}</span></div>
+          <div class="stat-line"><span class="stat-label">HP</span><span class="hp-val">${formatHpDisplay(p.hp)}</span></div>
           <div class="bar-bg hp-bar-bg"><div class="hp-fill ${getHpBarStateClass(p.hp, p.maxHp)}" style="width:${(p.hp / p.maxHp) * 100}%"></div></div>
           <div class="mp-stat-block">
-            <div class="stat-line"><span class="stat-label">MP</span><span class="mp-val">${p.mp}</span></div>
+            <div class="stat-line"><span class="stat-label">MP</span><span class="mp-val">${formatMpDisplay(p.mp)}</span></div>
             <div class="bar-bg"><div class="mp-fill" style="width:${(p.mp / p.maxMp) * 100}%"></div></div>
           </div>
           ${petHpBarMobileHTML}
@@ -201,7 +201,7 @@ export function renderPartyPanel() {
   }).join('');
 }
 
-// Sprint 1B + Sprint 3: 隊長即時替換出戰寵物 (同步切換 3D 外觀並保留各自等級、EXP 與血魔)
+// Sprint 1B + Sprint 3: 玩家即時替換出戰寵物 (同步切換 3D 外觀並保留各自等級、EXP 與血魔)
 export function switchPlayerPet(petId) {
   if (rt.isExecuting) return;
   const p = rt.partyState[0];
@@ -236,7 +236,7 @@ export function switchPlayerPet(petId) {
   soundFX.play('boost');
   const fxTarget = gameState.mode === 'BATTLE' ? p.pet.mesh.position : rt.owPartyMembers[0].mesh.position;
   rt.vfxEngine.spawn('seal_card', fxTarget, { scale: 2.1, silent: true, yOffset: 0.85 });
-  showBanner(`🐾 隊長已切換【${p.pet.name}】為出戰寵物！`);
+  showBanner(`🐾 玩家已切換【${p.pet.name}】為出戰寵物！`);
   if (gameState.mode === 'BATTLE') {
     prepareCommandPhase();
   } else {
@@ -473,8 +473,8 @@ export function renderCommandStage2Targets() {
         const hpPct = Math.round((o.unit.hp / Math.max(1, o.unit.maxHp)) * 100);
         return `
           <button type="button" class="cmd-target-btn" data-action="confirmCommandTarget" data-arg="${o.id}">
-            <div class="cmd-target-row-top"><span>${o.label}</span><span style="color:#66bb6a;">HP ${o.unit.hp}/${o.unit.maxHp}</span></div>
-            <div class="cmd-target-row-sub"><span>HP ${hpPct}% · MP ${o.unit.mp}/${o.unit.maxMp}</span><span>確認</span></div>
+            <div class="cmd-target-row-top"><span>${o.label}</span><span style="color:#66bb6a;">HP ${formatHpDisplay(o.unit.hp)}/${formatStatDisplay(o.unit.maxHp)}</span></div>
+            <div class="cmd-target-row-sub"><span>HP ${hpPct}% · MP ${formatMpDisplay(o.unit.mp)}/${formatStatDisplay(o.unit.maxMp)}</span><span>確認</span></div>
           </button>
         `;
       }).join('');
@@ -520,7 +520,7 @@ export function renderCommandStage2Targets() {
       return `
         <button type="button" class="cmd-target-btn ${isConf ? 'active' : ''}" data-action="confirmCommandTarget" data-arg="${o.id}">
           <div class="cmd-target-row-top"><span>${o.label}</span><span style="color:${isConf ? '#ff8a80' : '#cfd8dc'};">${isConf ? '混亂（可打醒）' : '正常'}</span></div>
-          <div class="cmd-target-row-sub"><span>HP ${o.unit.hp}/${o.unit.maxHp}</span><span>保底留 1 HP</span></div>
+          <div class="cmd-target-row-sub"><span>HP ${formatHpDisplay(o.unit.hp)}/${formatStatDisplay(o.unit.maxHp)}</span><span>保底留 1 HP</span></div>
         </button>
       `;
     }).join('');
@@ -536,7 +536,7 @@ export function renderCommandStage2Targets() {
       return `
         <button type="button" class="cmd-target-btn ${isRec ? 'active' : ''}" data-action="confirmCommandTarget" data-arg="${o.id}">
           <div class="cmd-target-row-top"><span>${o.label}</span><span style="color:#80deea;">${isRec ? '建議目標' : ''}</span></div>
-          <div class="cmd-target-row-sub"><span>HP ${o.unit.hp}/${o.unit.maxHp}</span><span>MP ${o.unit.mp}/${o.unit.maxMp}</span></div>
+          <div class="cmd-target-row-sub"><span>HP ${formatHpDisplay(o.unit.hp)}/${formatStatDisplay(o.unit.maxHp)}</span><span>MP ${formatMpDisplay(o.unit.mp)}/${formatStatDisplay(o.unit.maxMp)}</span></div>
         </button>
       `;
     }).join('');
@@ -690,7 +690,7 @@ export function renderCommandDrawer() {
     const hitsBadge = (sk.type !== 'heal' && sk.type !== 'buff') ? `<span class="skill-hits-pill">${prev.totalHits}段</span>` : '';
     const boostHint = (!isPetTurn && boostLv > 0 && sk.type !== 'buff') ? `<span class="skill-boost-pill">⚡×${boostMultVal}</span>` : '';
     const costColor = lowMp ? 'style="color:#ff8a80;"' : '';
-    const costLabel = sk.mp > 0 ? `${sk.mp} MP${lowMp ? '(不足)' : ''}` : '0 MP';
+    const costLabel = sk.mp > 0 ? `${formatStatDisplay(sk.mp)} MP${lowMp ? '(不足)' : ''}` : '0 MP';
     return `
       <button class="skill-btn ${isSelected ? 'active' : ''}" data-action="openCommandTargetPickerSkill" data-arg="${sIdx}" data-arg-type="number">
         <div class="skill-btn-top">
@@ -786,7 +786,7 @@ export function renderCommandDrawer() {
     }
   }
 
-  // Sprint 4 (Step 1): 隊長本體操作且切至「🎒 道具」分頁時顯示消耗品與封印卡
+  // Sprint 4 (Step 1): 玩家本體操作且切至「🎒 道具」分頁時顯示消耗品與封印卡
   const itemRow = document.getElementById('item-action-row');
   const sealRow = document.getElementById('seal-action-row');
   if (!isPetTurn && rt.currentCommandTab === 'item') {
@@ -817,7 +817,7 @@ export function renderCommandDrawer() {
       </div>
     `;
 
-    // Sprint 1B: 隊長專屬封印卡快捷按鈕
+    // Sprint 1B: 玩家專屬封印卡快捷按鈕
     sealRow.style.display = 'flex';
     const hasCatchable = rt.enemyState.some(e => e.hp > 0 && !e.isBoss);
     const isSealSelected = Boolean(item.actionRef.skill.isSeal);
@@ -1397,7 +1397,7 @@ export function renderBestiaryModal() {
                 <span>${c.role || '冒險旅伴'}</span>
                 <span style="color:#b0bec5;">(${roleLabel})</span>
               </div>
-              <div style="font-size:10px;color:#cfd8dc;">HP ${c.hp}/${c.maxHp} · MP ${c.mp}/${c.maxMp} · 敏捷 ${c.agi}</div>
+              <div style="font-size:10px;color:#cfd8dc;">HP ${formatHpDisplay(c.hp)}/${formatStatDisplay(c.maxHp)} · MP ${formatMpDisplay(c.mp)}/${formatStatDisplay(c.maxMp)} · 敏捷 ${formatStatDisplay(c.agi)}</div>
               <div class="codex-tag-row">
                 <span class="codex-tag">限界突破 Lv.${lb}</span>
                 <span class="codex-tag">親密度 ${aff}/100</span>

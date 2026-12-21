@@ -1,5 +1,5 @@
 import { GAME_DATA } from '../data/gameData.js';
-import { calcCrystalMultiplier } from '../data/rules.js';
+import { applyDerivedStatsToUnit, calcCrystalMultiplier, resolveUnitCrystalElements } from '../data/rules.js';
 import { rt } from '../core/state.js';
 import { CommandDispatcher } from '../core/dispatcher.js';
 import { decideAITeammateAction } from './ai.js';
@@ -47,8 +47,8 @@ export function decideSimCaptainAction(p1, simEnemies, rng) {
     else skill = sAtk;
     boost = Math.min(2, p1.bp || 0);
   } else {
-    if (weak.includes('earth') && sEarth && p1.mp >= sEarth.mp + 24) skill = sEarth;
-    else if (weak.includes('fire') && sFlame && p1.mp >= sFlame.mp + 24) skill = sFlame;
+    if (weak.includes('earth') && sEarth && p1.mp >= sEarth.mp + 2) skill = sEarth;
+    else if (weak.includes('fire') && sFlame && p1.mp >= sFlame.mp + 2) skill = sFlame;
     else skill = sAtk;
     if ((p1.bp || 0) >= 3) boost = 1;
   }
@@ -69,7 +69,7 @@ export function decideSimCaptainAction(p1, simEnemies, rng) {
   }
 }
 
-export function runBalanceSim(runsPerFormation = 1000, seed = 20261216) {
+export function runBalanceSim(runsPerFormation = 1000, seed = 20261216, opts = {}) {
   const formationKeys = [
     'patrol_cactus', 'patrol_skeleton', 'boss_sand',
     'patrol_wraith', 'patrol_golem', 'boss_pharaoh'
@@ -100,19 +100,13 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216) {
     return { key: picked, turns: cfg.turns || 2 };
   };
 
-  const applyStartingEquip = (p1) => {
-    const eq = GAME_DATA.equipment;
-    if (!eq || !eq.startingEquipped || !eq.catalog) return;
-    Object.values(eq.startingEquipped).forEach(eqId => {
-      const def = eqId ? eq.catalog[eqId] : null;
-      if (!def || !def.bonus) return;
-      p1.maxHp += (def.bonus.maxHp || 0);
-      p1.hp = p1.maxHp;
-      p1.maxMp += (def.bonus.maxMp || 0);
-      p1.mp = p1.maxMp;
-      p1.atkMult = Number(((p1.atkMult || 1.0) + (def.bonus.atkMult || 0)).toFixed(4));
-      p1.agi += (def.bonus.agi || 0);
+  const applyUnifiedSimStats = (simParty, simEnemies) => {
+    const startEq = GAME_DATA.equipment?.startingEquipped || null;
+    simParty.forEach((p, idx) => {
+      applyDerivedStatsToUnit(p, { fullRestore: true, equippedMap: idx === 0 ? startEq : null });
+      if (p.pet) applyDerivedStatsToUnit(p.pet, { fullRestore: true });
     });
+    simEnemies.forEach(e => applyDerivedStatsToUnit(e, { fullRestore: true }));
   };
 
   const results = [];
@@ -133,7 +127,20 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216) {
 
       for (let run = 0; run < runsPerFormation; run++) {
         const simParty = JSON.parse(JSON.stringify(GAME_DATA.party));
-        applyStartingEquip(simParty[0]);
+        if (opts && opts.playerCreationAlloc && simParty[0]) {
+          const base = GAME_DATA.creation?.creationBaseStats || { vit: 22, str: 14, tgh: 14, spd: 21, mag: 8 };
+          const a = opts.playerCreationAlloc;
+          simParty[0].creationAlloc = { ...a };
+          simParty[0].baseStats = {
+            vit: base.vit + Number(a.vit || 0),
+            str: base.str + Number(a.str || 0),
+            tgh: base.tgh + Number(a.tgh || 0),
+            spd: base.spd + Number(a.spd || 0),
+            mag: base.mag + Number(a.mag || 0)
+          };
+        }
+        const simEnemies = JSON.parse(JSON.stringify(templateFormation));
+        applyUnifiedSimStats(simParty, simEnemies);
         simParty.forEach(p => {
           p.statuses = { poison: 0, petrify: 0, confuse: 0 };
           p.isGuarding = false;
@@ -142,7 +149,6 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216) {
             p.pet.isGuarding = false;
           }
         });
-        const simEnemies = JSON.parse(JSON.stringify(templateFormation));
 
         rt.partyState = simParty;
         rt.enemyState = simEnemies;
@@ -155,7 +161,7 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216) {
         while (turn <= maxTurns) {
           CommandDispatcher.resetTurn(turn);
 
-          // 1. 指令階段：隊長與 3 位 AI 旅伴決策
+          // 1. 指令階段：玩家與 3 位 AI 旅伴決策
           if (simParty[0].hp > 0) decideSimCaptainAction(simParty[0], simEnemies, rng);
           for (let i = 1; i < simParty.length; i++) {
             const p = simParty[i];
@@ -175,7 +181,7 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216) {
               queue.push({
                 ...act,
                 boostLv: idx === 0 ? boostLv : Math.max(0, boostLv - 1),
-                sortAgi: p.agi + (rng() * 12 - 6) - idx * 8
+                sortAgi: p.agi + (Math.floor(rng() * 3) - 1) - idx
               });
             });
             if (p.hasPet && p.pet && p.pet.hp > 0 && p.pet.plannedAction) {
@@ -183,12 +189,12 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216) {
               queue.push({
                 ...p.pet.plannedAction,
                 boostLv: 0,
-                sortAgi: p.pet.agi + (rng() * 12 - 6)
+                sortAgi: p.pet.agi + (Math.floor(rng() * 3) - 1)
               });
             }
           });
           simEnemies.forEach(e => {
-            if (e.hp > 0) queue.push({ actor: e, isEnemy: true, sortAgi: e.agi + (rng() * 10 - 5) });
+            if (e.hp > 0) queue.push({ actor: e, isEnemy: true, sortAgi: e.agi + (Math.floor(rng() * 3) - 1) });
           });
           queue.sort((a, b) => b.sortAgi - a.sortAgi);
 
@@ -208,14 +214,14 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216) {
                   if (p.inParty === false || p.hp <= 0) return;
                   const hasBuffDef = p.plannedActions?.some(a => a.skill?.type === 'buff');
                   const mult = hasBuffDef ? rCombat.bossUltDefendMult : (p.isGuarding ? (2 / 3) : 1.0);
-                  const defC = calcCrystalMultiplier(enemy.crystal, p.crystalId);
-                  const dmg = Math.max(1, Math.floor((rCombat.bossUltBaseDmgMin + rng() * rCombat.bossUltBaseDmgRand) * mult * defC));
-                  p.hp = Math.max(1, p.hp - dmg);
+                  const defC = calcCrystalMultiplier(resolveUnitCrystalElements(enemy), resolveUnitCrystalElements(p, p.id === 'p1' ? GAME_DATA.equipment?.startingEquipped : null));
+                  const dmg = Math.max(1, Math.round((rCombat.bossUltBaseDmgMin + rng() * rCombat.bossUltBaseDmgRand) * mult * defC));
+                  p.hp = Math.max(1, Math.round(p.hp - dmg));
                   if (p.hasPet && p.pet.hp > 0) {
                     const petG = Boolean(p.pet.isGuarding || p.pet.plannedAction?.skill?.type === 'guard');
-                    const petC = calcCrystalMultiplier(enemy.crystal, p.pet.crystal || p.crystalId);
-                    const pDmg = Math.max(1, Math.floor((rCombat.bossUltPetBaseDmgMin + rng() * rCombat.bossUltPetBaseDmgRand) * (petG ? (2 / 3) : 1.0) * petC));
-                    p.pet.hp = Math.max(1, p.pet.hp - pDmg);
+                    const petC = calcCrystalMultiplier(resolveUnitCrystalElements(enemy), resolveUnitCrystalElements(p.pet));
+                    const pDmg = Math.max(1, Math.round((rCombat.bossUltPetBaseDmgMin + rng() * rCombat.bossUltPetBaseDmgRand) * (petG ? (2 / 3) : 1.0) * petC));
+                    p.pet.hp = Math.max(1, Math.round(p.pet.hp - pDmg));
                   }
                 });
                 continue;
@@ -229,13 +235,13 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216) {
                 actualVictim = victimPlayer.pet;
                 guarded = true;
               }
-              const defC = guarded ? (actualVictim.crystal || victimPlayer.crystalId) : actualVictim.crystalId;
+              const defC = guarded ? resolveUnitCrystalElements(actualVictim) : resolveUnitCrystalElements(actualVictim, actualVictim.id === 'p1' ? GAME_DATA.equipment?.startingEquipped : null);
               const eMult = calcCrystalMultiplier(enemy.crystal, defC);
               const vSt = actualVictim.statuses;
               const petrifyDef = vSt.petrify > 0 ? rCombat.petrifyPhysDefMult : 1.0;
-              const rawEDmg = Math.floor((rCombat.enemyBaseDmgMin + rng() * rCombat.enemyBaseDmgRand) * eMult * petrifyDef);
-              const dmg = actualVictim.isGuarding ? Math.max(1, Math.floor((rawEDmg * 2) / 3)) : rawEDmg;
-              actualVictim.hp = Math.max(0, actualVictim.hp - dmg);
+              const rawEDmg = Math.max(1, Math.round((rCombat.enemyBaseDmgMin + rng() * rCombat.enemyBaseDmgRand) * eMult * petrifyDef));
+              const dmg = actualVictim.isGuarding ? Math.max(1, Math.round((rawEDmg * 2) / 3)) : rawEDmg;
+              actualVictim.hp = Math.max(0, Math.round(actualVictim.hp - dmg));
               if (actualVictim.hp > 0) {
                 const inf = rollAilmentSim(enemy);
                 if (inf && vSt[inf.key] !== undefined) vSt[inf.key] = inf.turns;
@@ -253,8 +259,8 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216) {
                 ];
                 if (pool.length > 0) {
                   const pick = pool[Math.floor(rng() * pool.length)];
-                  const cDmg = Math.floor((rCombat.confuseBaseDmgMin + rng() * rCombat.confuseBaseDmgRand) * (actor.atkMult || 1.0));
-                  pick.hp = Math.max(0, pick.hp - cDmg);
+                  const cDmg = Math.max(1, Math.round((rCombat.confuseBaseDmgMin + rng() * rCombat.confuseBaseDmgRand) * (actor.atkMult || 1.0)));
+                  pick.hp = Math.max(0, Math.round(pick.hp - cDmg));
                 }
                 continue;
               }
@@ -262,10 +268,10 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216) {
                 const aliveE = simEnemies.filter(e => e.hp > 0);
                 if (aliveE.length > 0) {
                   const rt = aliveE[Math.floor(rng() * aliveE.length)];
-                  const cMult = calcCrystalMultiplier(actor.crystal || act.owner?.crystalId, rt.crystal);
+                  const cMult = calcCrystalMultiplier(resolveUnitCrystalElements(actor), resolveUnitCrystalElements(rt));
                   const bMult = rt.broken ? rCombat.breakMult : 1.0;
-                  const nDmg = Math.floor((rLoyalty.nonoBaseDmgMin + rng() * rLoyalty.nonoBaseDmgRand) * rLoyalty.nonoDamageMult * (actor.atkMult || 1.0) * cMult * bMult);
-                  rt.hp = Math.max(0, rt.hp - nDmg);
+                  const nDmg = Math.max(1, Math.round((rLoyalty.nonoBaseDmgMin + rng() * rLoyalty.nonoBaseDmgRand) * rLoyalty.nonoDamageMult * (actor.atkMult || 1.0) * cMult * bMult));
+                  rt.hp = Math.max(0, Math.round(rt.hp - nDmg));
                   if (!rt.broken) {
                     rt.shield = Math.max(0, rt.shield - 1);
                     if (rt.shield === 0) { rt.broken = true; if (rt.charging) { rt.charging = false; bossInterrupts++; } }
@@ -279,10 +285,10 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216) {
               if (skill.type === 'heal') {
                 simParty.forEach(p => {
                   if (p.inParty !== false && p.hp > 0) {
-                    const hAmt = Math.floor(rCombat.healBase * (1 + boost * rCombat.healBoostStep));
-                    p.hp = Math.min(p.maxHp, p.hp + hAmt);
+                    const hAmt = Math.max(1, Math.round(rCombat.healBase * (1 + boost * rCombat.healBoostStep)));
+                    p.hp = Math.min(p.maxHp, Math.round(p.hp + hAmt));
                     if (p.hasPet && p.pet.hp > 0) {
-                      p.pet.hp = Math.min(p.pet.maxHp, p.pet.hp + Math.floor(hAmt * rCombat.healPetRatio));
+                      p.pet.hp = Math.min(p.pet.maxHp, Math.round(p.pet.hp + Math.max(1, Math.round(hAmt * rCombat.healPetRatio))));
                     }
                   }
                 });
@@ -311,14 +317,13 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216) {
                   const bMult = t.broken ? rCombat.breakMult : 1.0;
                   const boMult = 1 + boost * rCombat.boostStepMult;
                   const coMult = isCombo ? rCombat.comboMult : 1.0;
-                  const atkC = act.isPet ? (actor.crystal || act.owner?.crystalId) : actor.crystalId;
+                  const atkC = act.isPet ? resolveUnitCrystalElements(actor) : resolveUnitCrystalElements(actor, actor.id === 'p1' ? GAME_DATA.equipment?.startingEquipped : null);
                   const cMult = calcCrystalMultiplier(atkC, t.crystal);
-                  const rawDmg = Math.floor(
+                  const rawDmg = Math.max(1, Math.round(
                     (rCombat.baseDmgMin + rng() * rCombat.baseDmgRand) *
                     (skill.mult || 1.0) * (actor.atkMult || 1.0) * cMult * boMult * bMult * coMult *
-                    (isWeak ? rCombat.weakMult : 1.0)
-                  );
-                  t.hp = Math.max(0, t.hp - rawDmg);
+                    (isWeak ? rCombat.weakMult : 1.0)));
+                  t.hp = Math.max(0, Math.round(t.hp - rawDmg));
 
                   if (!t.broken && (isWeak || isCombo)) {
                     const sRed = (isWeak ? 1 : 0) + (isCombo ? 1 : 0);
@@ -356,7 +361,7 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216) {
             units.forEach(u => {
               if (!u || u.hp <= 0) return;
               if (u.statuses.poison > 0) {
-                u.hp = Math.max(1, u.hp - Math.max(1, Math.round(u.maxHp * rCombat.poisonMaxHpRatio)));
+                u.hp = Math.max(1, Math.round(u.hp - Math.max(1, Math.round(u.maxHp * rCombat.poisonMaxHpRatio))));
                 u.statuses.poison--;
               }
               if (u.statuses.petrify > 0) u.statuses.petrify--;
@@ -376,7 +381,7 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216) {
               if (boss.spriteId === 'e6') {
                 const fallen = simEnemies.find(e => !e.isBoss && e.hp <= 0);
                 if (fallen) {
-                  fallen.hp = Math.round(fallen.maxHp * 0.55);
+                  fallen.hp = Math.max(1, Math.round(fallen.maxHp * 0.55));
                   fallen.shield = fallen.maxShield;
                   fallen.broken = false;
                 }

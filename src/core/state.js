@@ -29,7 +29,8 @@ export const gameState = {
   capturedPets: [],
   activePetId: 'pet1',
   // 任務 3.8.1：系統設定（音效／畫面特效開關）
-  settings: { soundEnabled: true, vfxEnabled: true },
+  settings: { soundEnabled: true, vfxEnabled: true,
+    battleEntranceEnabled: true },
   // 任務 2.2.2：雙 BOSS 討伐進度與戰績追蹤
   defeatedBosses: { e1: false, e6: false },
   victoryShown: false,
@@ -97,6 +98,7 @@ export const rt = {
   turnNumber: 1,
   speedMult: 1,
   isExecuting: false,
+  battleEntrance: null,
   currentTargetId: 'e1',
   selectableQueue: [],
   currentSelectIdx: 0,
@@ -162,8 +164,14 @@ export function syncActivePetToBag() {
   inBag.nextExp = p1.pet.nextExp;
   inBag.maxHp = p1.pet.maxHp;
   inBag.maxMp = p1.pet.maxMp;
+  inBag.atk = p1.pet.atk;
+  inBag.def = p1.pet.def;
+  inBag.mnd = p1.pet.mnd;
+  inBag.rec = p1.pet.rec;
   inBag.atkMult = p1.pet.atkMult;
   inBag.agi = p1.pet.agi;
+  if (p1.pet.baseStats) inBag.baseStats = { ...p1.pet.baseStats };
+  if (p1.pet.individualVariance) inBag.individualVariance = { ...p1.pet.individualVariance };
   inBag.loyalty = p1.pet.loyalty ?? GAME_RULES.loyalty.max;
   return inBag;
 }

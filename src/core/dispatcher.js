@@ -179,21 +179,21 @@ export const CommandDispatcher = {
         queue.push({
           ...act,
           boostLv: idx === 0 ? boostLv : Math.max(0, boostLv - 1),
-          sortAgi: p.agi + (Math.random() * 12 - 6) - idx * 8
+          sortAgi: p.agi + (Math.floor(Math.random() * 3) - 1) - idx
         });
       });
       if (p.hasPet && p.pet && p.pet.hp > 0 && p.pet.plannedAction) {
         queue.push({
           ...p.pet.plannedAction,
           boostLv: 0,
-          sortAgi: p.pet.agi + (Math.random() * 12 - 6)
+          sortAgi: p.pet.agi + (Math.floor(Math.random() * 3) - 1)
         });
       }
     });
 
     enemyList.forEach(e => {
       if (e.hp > 0) {
-        queue.push({ actor: e, isEnemy: true, sortAgi: e.agi + (Math.random() * 10 - 5) });
+        queue.push({ actor: e, isEnemy: true, sortAgi: e.agi + (Math.floor(Math.random() * 3) - 1) });
       }
     });
 

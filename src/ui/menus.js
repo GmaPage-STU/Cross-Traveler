@@ -1,5 +1,6 @@
 import { BESTIARY_CATALOG, CRYSTAL_CATALOG, GAME_DATA, ITEM_CATALOG } from '../data/gameData.js';
-import { GAME_RULES, calcCompletionRank, clearUnitStatuses, formatCrystalLabel, getPixelIcon, hasAnyStatus, soundFX } from '../data/rules.js';
+import { GAME_RULES, applyCreationToPlayer, applyDerivedStatsToUnit, calcCompletionRank, clearUnitStatuses, collectEquipmentModifiers, computeCreationBaseStats, computeUnitDerivedStats, formatCrystalLabel, formatHpDisplay, formatMpDisplay, formatStatDisplay, getPixelIcon, hasAnyStatus, resolveUnitCrystalElements, sanitizeCreationName, soundFX, switchPlayerJob, validateCreationCrystal, validateCreationStats } from '../data/rules.js';
+import { refreshPlayerSpriteSheet, renderPlayerPreviewCanvas } from '../scene/sprites.js';
 import { actions } from '../core/hooks.js';
 import { gameState, owKeys, qualityState, rt, syncActivePetToBag } from '../core/state.js';
 import { getQualitySummaryText, updateDevFpsHud } from '../scene/threeScene.js';
@@ -191,10 +192,10 @@ export function openOverworldMenu(tab) {
 }
 // 任務 3.3.1：玩家能力點數系統（升級 +1 能力點，可自由分配至體力／力量／魔力／敏捷）
 export const PLAYER_STAT_CONFIG = {
-  vit: { label: '體力', short: 'HP +60', desc: '提升最大生命值並立即回補 +60 HP', apply: (u) => { u.maxHp += 60; u.hp = Math.min(u.maxHp, u.hp + 60); } },
+  vit: { label: '體力', short: 'HP +6', desc: '提升最大生命值並立即回補 +6 HP', apply: (u) => { u.maxHp += 60; u.hp = Math.min(u.maxHp, u.hp + 60); } },
   str: { label: '力量', short: '攻擊 +5%', desc: '提升物理與技能輸出倍率 +0.05', apply: (u) => { u.atkMult = Number(((u.atkMult || 1.0) + 0.05).toFixed(2)); } },
-  int: { label: '魔力', short: 'MP +20', desc: '提升最大魔力值並立即回補 +20 MP', apply: (u) => { u.maxMp += 20; u.mp = Math.min(u.maxMp, u.mp + 20); } },
-  agi: { label: '敏捷', short: 'AGI +4', desc: '提升戰鬥行動順序與出手速度 +4', apply: (u) => { u.agi = (u.agi || 90) + 4; } }
+  int: { label: '魔力', short: 'MP +2', desc: '提升最大魔力值並立即回補 +2 MP', apply: (u) => { u.maxMp += 20; u.mp = Math.min(u.maxMp, u.mp + 20); } },
+  agi: { label: '敏捷', short: '速度 +2', desc: '提升戰鬥行動順序與出手速度', apply: (u) => { u.agi = (u.agi || 9) + 2; } }
 };
 
 export function getPlayerUnit() {
@@ -223,9 +224,9 @@ export function allocatePlayerStat(statKey, targetUnit) {
   if (!player) return { ok: false, reason: 'no_player' };
   if (player.statPoints <= 0) return { ok: false, reason: 'no_points', remaining: 0 };
 
-  cfg.apply(player);
   player.allocatedStats[statKey] += 1;
   player.statPoints -= 1;
+  applyDerivedStatsToUnit(player, { preserveDelta: true, equippedMap: gameState.equipment });
 
   if (typeof renderPartyPanel === 'function') renderPartyPanel();
   if (typeof renderPlayerModal === 'function') renderPlayerModal();
@@ -285,10 +286,10 @@ export function renderPlayerModal() {
     : (player.crystalId || '標準水晶');
 
   const statRows = [
-    { key: 'vit', val: `${player.hp} / ${player.maxHp}`, unit: 'HP' },
+    { key: 'vit', val: `${formatHpDisplay(player.hp)} / ${formatStatDisplay(player.maxHp)}`, unit: 'HP' },
     { key: 'str', val: `${Math.round((player.atkMult || 1) * 100)}%`, unit: '輸出倍率' },
-    { key: 'int', val: `${player.mp} / ${player.maxMp}`, unit: 'MP' },
-    { key: 'agi', val: `${player.agi}`, unit: '行動速度' }
+    { key: 'int', val: `${formatMpDisplay(player.mp)} / ${formatStatDisplay(player.maxMp)}`, unit: 'MP' },
+    { key: 'agi', val: `${formatStatDisplay(player.agi)}`, unit: '行動速度' }
   ];
 
   const cardsHtml = statRows.map((row) => {
@@ -310,7 +311,7 @@ export function renderPlayerModal() {
   const skillsHtml = (player.skills || []).map((sk) => `
     <div class="player-skill-chip">
       <strong style="color:#ffe082;">${sk.name}</strong>
-      <span style="color:#80deea;float:right;">${sk.mp > 0 ? sk.mp + ' MP' : '0 MP'}</span>
+      <span style="color:#80deea;float:right;">${sk.mp > 0 ? formatStatDisplay(sk.mp) + ' MP' : '0 MP'}</span>
       <div style="font-size:9.5px;color:#90a4ae;margin-top:2px;">${sk.desc || ''}</div>
     </div>
   `).join('');
@@ -501,7 +502,7 @@ export function renderPetModal() {
     const skillsHtml = (pet.skills || []).map((sk) => `
       <div class="player-skill-chip">
         <strong style="color:#ffe082;">${sk.name}</strong>
-        <span style="color:#80deea;float:right;">${sk.mp > 0 ? sk.mp + ' MP' : '0 MP'}</span>
+        <span style="color:#80deea;float:right;">${sk.mp > 0 ? formatStatDisplay(sk.mp) + ' MP' : '0 MP'}</span>
         <div style="font-size:9.5px;color:#90a4ae;margin-top:2px;">${sk.desc || ''}</div>
       </div>
     `).join('');
@@ -522,10 +523,10 @@ export function renderPetModal() {
         </div>
         <div class="player-exp-track" style="margin-bottom:9px;"><div class="player-exp-fill" style="width:${expPct}%;"></div></div>
         <div class="pet-stat-pills">
-          <div class="pet-stat-pill">❤️ 生命值<strong>${pet.hp} / ${pet.maxHp}</strong></div>
-          <div class="pet-stat-pill">💧 魔力值<strong>${pet.mp} / ${pet.maxMp}</strong></div>
+          <div class="pet-stat-pill">❤️ 生命值<strong>${formatHpDisplay(pet.hp)} / ${formatStatDisplay(pet.maxHp)}</strong></div>
+          <div class="pet-stat-pill">💧 魔力值<strong>${formatMpDisplay(pet.mp)} / ${formatStatDisplay(pet.maxMp)}</strong></div>
           <div class="pet-stat-pill">⚔️ 攻擊倍率<strong>${Math.round((pet.atkMult || 1) * 100)}%</strong></div>
-          <div class="pet-stat-pill">⚡ 敏捷速度<strong>${pet.agi || 90}</strong></div>
+          <div class="pet-stat-pill">⚡ 敏捷速度<strong>${formatStatDisplay(pet.agi || 9)}</strong></div>
           <div class="pet-stat-pill">💖 忠誠度<strong>${pet.loyalty ?? 100} / 100</strong></div>
           <div class="pet-stat-pill">💎 屬性分配<strong>${formatPetCrystalText(pet.crystal)}</strong></div>
         </div>
@@ -572,38 +573,24 @@ export function getEquipmentCatalogItem(equipId) {
 }
 
 export function computeTotalEquipmentBonus(equippedMap = gameState.equipment) {
-  const total = { maxHp: 0, maxMp: 0, atkMult: 0, agi: 0 };
-  if (!equippedMap || typeof equippedMap !== 'object') return total;
-  PAPERDOLL_SLOTS.forEach(({ key }) => {
-    const item = getEquipmentCatalogItem(equippedMap[key]);
-    if (item && item.bonus) {
-      total.maxHp += Number(item.bonus.maxHp || 0);
-      total.maxMp += Number(item.bonus.maxMp || 0);
-      total.atkMult = Number((total.atkMult + Number(item.bonus.atkMult || 0)).toFixed(2));
-      total.agi += Number(item.bonus.agi || 0);
-    }
-  });
-  return total;
+  const { statBonus } = collectEquipmentModifiers(equippedMap, GAME_DATA.equipment?.catalog);
+  return {
+    maxHp: statBonus.maxHp,
+    maxMp: statBonus.maxMp,
+    atkMult: Number(statBonus.atkMult.toFixed(2)),
+    agi: statBonus.agi,
+    atk: statBonus.atk,
+    def: statBonus.def,
+    mnd: statBonus.mnd,
+    rec: statBonus.rec
+  };
 }
 
 export function syncPlayerEquipmentStats(targetUnit) {
   const player = targetUnit || getPlayerUnit();
   if (!player) return null;
-  const prev = gameState.appliedEquipBonus || { maxHp: 0, maxMp: 0, atkMult: 0, agi: 0 };
   const next = computeTotalEquipmentBonus(gameState.equipment);
-
-  const dHp = next.maxHp - prev.maxHp;
-  const dMp = next.maxMp - prev.maxMp;
-  const dAtk = Number((next.atkMult - prev.atkMult).toFixed(2));
-  const dAgi = next.agi - prev.agi;
-
-  player.maxHp = Math.max(100, (player.maxHp || 1200) + dHp);
-  player.hp = Math.max(1, Math.min(player.maxHp, (player.hp || player.maxHp) + (dHp > 0 ? dHp : 0)));
-  player.maxMp = Math.max(20, (player.maxMp || 180) + dMp);
-  player.mp = Math.max(0, Math.min(player.maxMp, (player.mp || player.maxMp) + (dMp > 0 ? dMp : 0)));
-  player.atkMult = Number(Math.max(0.5, (player.atkMult || 1.0) + dAtk).toFixed(2));
-  player.agi = Math.max(20, (player.agi || 90) + dAgi);
-
+  applyDerivedStatsToUnit(player, { preserveDelta: true, equippedMap: gameState.equipment });
   gameState.appliedEquipBonus = { ...next };
   if (typeof renderPartyPanel === 'function') renderPartyPanel();
   if (typeof renderPlayerModal === 'function') renderPlayerModal();
@@ -863,7 +850,7 @@ export function renderPartyModal() {
     const affLv = m.affinity ? `親密 Lv.${m.affinity.lv}` : '';
 
     const actionsHTML = isLeader
-      ? `<span style="font-size:10px;color:#ffd54f;">👑 隊長（主控）</span>`
+      ? `<span style="font-size:10px;color:#ffd54f;">👑 玩家（主控）</span>`
       : `
         <button type="button" class="mini-action-btn gold" data-action="openCompanionDetail" data-arg="${m.id}">🔍 旅伴詳情</button>
         <button type="button" class="mini-action-btn" data-action="onClickToggleMemberType" data-arg="${m.id}">${mType === 'ai' ? '切真人位' : '切AI旅伴'}</button>
@@ -876,9 +863,9 @@ export function renderPartyModal() {
           <div style="font-size:12px;font-weight:900;color:#fff8e1;">${m.name} <span class="lv-badge">Lv.${m.lv || 1}</span></div>
           <span class="member-type-pill ${mType}">${typeLabel}</span>
         </div>
-        <div class="stat-line"><span class="stat-label">HP</span><span class="hp-val">${m.hp}/${m.maxHp}</span></div>
+        <div class="stat-line"><span class="stat-label">HP</span><span class="hp-val">${formatHpDisplay(m.hp)}/${formatStatDisplay(m.maxHp)}</span></div>
         <div class="bar-bg"><div class="hp-fill" style="width:${hpPct}%"></div></div>
-        <div class="stat-line"><span class="stat-label">MP</span><span class="mp-val">${m.mp}/${m.maxMp}</span></div>
+        <div class="stat-line"><span class="stat-label">MP</span><span class="mp-val">${formatMpDisplay(m.mp)}/${formatStatDisplay(m.maxMp)}</span></div>
         <div class="bar-bg"><div class="mp-fill" style="width:${mpPct}%"></div></div>
         ${!isLeader ? `<div style="font-size:9.5px;color:#b0bec5;">✨ ${lbStage} · 💖 ${affLv} · 🐾 ${m.pet ? m.pet.name : '無寵物'}</div>` : ''}
         <div class="party-card-actions">${actionsHTML}</div>
@@ -997,10 +984,10 @@ export function renderCompanionDetail() {
       </div>
       <div class="player-exp-track" style="margin-bottom:9px;"><div class="player-exp-fill" style="width:${expPct}%;"></div></div>
       <div class="pet-stat-pills">
-        <div class="pet-stat-pill">❤️ 生命值<strong>${m.hp} / ${m.maxHp}</strong></div>
-        <div class="pet-stat-pill">💧 魔力值<strong>${m.mp} / ${m.maxMp}</strong></div>
+        <div class="pet-stat-pill">❤️ 生命值<strong>${formatHpDisplay(m.hp)} / ${formatStatDisplay(m.maxHp)}</strong></div>
+        <div class="pet-stat-pill">💧 魔力值<strong>${formatMpDisplay(m.mp)} / ${formatStatDisplay(m.maxMp)}</strong></div>
         <div class="pet-stat-pill">⚔️ 攻擊倍率<strong>${Math.round((m.atkMult || 1) * 100)}%</strong></div>
-        <div class="pet-stat-pill">⚡ 敏捷速度<strong>${m.agi || 95}</strong></div>
+        <div class="pet-stat-pill">⚡ 敏捷速度<strong>${formatStatDisplay(m.agi || 9)}</strong></div>
         <div class="pet-stat-pill">🔥 初始 BP<strong>${m.bp ?? 1}</strong></div>
         <div class="pet-stat-pill">🎭 席位身分<strong>${mType === 'human' ? '真人預留' : 'AI 旅伴'}</strong></div>
       </div>
@@ -1012,7 +999,7 @@ export function renderCompanionDetail() {
         ${skills.map((sk) => `
           <div class="player-skill-chip">
             <strong style="color:#ffe082;">${sk.name}</strong>
-            <span style="color:#80deea;float:right;">${sk.mp > 0 ? sk.mp + ' MP' : '0 MP'}</span>
+            <span style="color:#80deea;float:right;">${sk.mp > 0 ? formatStatDisplay(sk.mp) + ' MP' : '0 MP'}</span>
             <div style="font-size:10px;color:#b0bec5;margin-top:2px;">${sk.desc || ''}</div>
           </div>
         `).join('') || '<div style="font-size:11px;color:#90a4ae;">無主動技能</div>'}
@@ -1050,7 +1037,7 @@ export function renderCompanionDetail() {
       const petSkills = (pet.skills || []).map((sk) => `
         <div class="player-skill-chip">
           <strong style="color:#ffe082;">${sk.name}</strong>
-          <span style="color:#80deea;float:right;">${sk.mp > 0 ? sk.mp + ' MP' : '0 MP'}</span>
+          <span style="color:#80deea;float:right;">${sk.mp > 0 ? formatStatDisplay(sk.mp) + ' MP' : '0 MP'}</span>
           <div style="font-size:9.5px;color:#90a4ae;margin-top:2px;">${sk.desc || ''}</div>
         </div>
       `).join('');
@@ -1060,10 +1047,10 @@ export function renderCompanionDetail() {
           <span class="wuxing-status-pill ${m.hasPet ? 'active' : 'rest'}">${m.hasPet ? '⚔️ 隨行出戰' : '💤 待機中'}</span>
         </div>
         <div class="pet-stat-pills">
-          <div class="pet-stat-pill">❤️ 生命值<strong>${pet.hp} / ${pet.maxHp}</strong></div>
-          <div class="pet-stat-pill">💧 魔力值<strong>${pet.mp} / ${pet.maxMp}</strong></div>
+          <div class="pet-stat-pill">❤️ 生命值<strong>${formatHpDisplay(pet.hp)} / ${formatStatDisplay(pet.maxHp)}</strong></div>
+          <div class="pet-stat-pill">💧 魔力值<strong>${formatMpDisplay(pet.mp)} / ${formatStatDisplay(pet.maxMp)}</strong></div>
           <div class="pet-stat-pill">⚔️ 攻擊倍率<strong>${Math.round((pet.atkMult || 1) * 100)}%</strong></div>
-          <div class="pet-stat-pill">⚡ 敏捷速度<strong>${pet.agi || 90}</strong></div>
+          <div class="pet-stat-pill">⚡ 敏捷速度<strong>${formatStatDisplay(pet.agi || 9)}</strong></div>
           <div class="pet-stat-pill">💖 忠誠度<strong>${pet.loyalty ?? 100}/100</strong></div>
           <div class="pet-stat-pill">💎 元素比例<strong>${petCrystal}</strong></div>
         </div>
@@ -1301,6 +1288,13 @@ export function renderSettingsModal() {
         </div>
         <div class="settings-row">
           <div class="settings-row-info">
+            <span class="settings-row-title">入場演出</span>
+            <span class="settings-row-desc">開戰時敵我步入戰鬥舞台演出（關閉可直接入陣；演出中點擊或按鍵可跳過）</span>
+          </div>
+          <button type="button" class="settings-toggle-btn ${s.battleEntranceEnabled !== false ? 'on' : 'off'}" id="btn-settings-entrance" data-action="toggleBattleEntranceEnabled">${s.battleEntranceEnabled !== false ? '已開啟' : '已關閉'}</button>
+        </div>
+        <div class="settings-row">
+          <div class="settings-row-info">
             <span class="settings-row-title">畫質分級（本次會話）</span>
             <span class="settings-row-desc">${typeof getQualitySummaryText === 'function' ? getQualitySummaryText() : '高 / 中 / 低三級即時切換'}</span>
           </div>
@@ -1345,6 +1339,18 @@ export function renderSettingsModal() {
           <span class="settings-row-desc">略過跑圖直接觸發本區 BOSS 戰鬥測試</span>
         </div>
         <button type="button" class="settings-toggle-btn danger" id="btn-gm-boss" data-action="gmQuickChallengeBoss">${bossLabel}</button>
+      </div>
+      <div class="settings-row">
+        <div class="settings-row-info">
+          <span class="settings-row-title">GM 測試切換職業</span>
+          <span class="settings-row-desc">目前職業：${GAME_DATA.jobs?.[rt.partyState[0]?.jobId || 'traveler']?.name || '旅人'}（六職業任切，成長率即時生效）</span>
+        </div>
+        <div class="gm-job-grid" id="gm-job-switcher">
+          ${Object.values(GAME_DATA.jobs || {}).map((jb) => {
+            const active = (rt.partyState[0]?.jobId || 'traveler') === jb.id;
+            return `<button type="button" class="gm-job-btn ${active ? 'active' : ''}" id="btn-gm-job-${jb.id}" data-action="gmSwitchPlayerJob" data-arg="${jb.id}">${jb.name}</button>`;
+          }).join('')}
+        </div>
       </div>
       <div class="settings-row">
         <div class="settings-row-info">
@@ -1577,9 +1583,9 @@ export function renderBagItemPopover() {
               <span>${t.name} <span class="lv-badge">Lv.${tu.lv || 1}</span></span>
               <span style="font-size:10px;color:${dis ? '#90a4ae' : '#69f0ae'};">${dis ? reason : '點此使用'}</span>
             </div>
-            <div class="stat-line" style="margin-top:3px;"><span class="stat-label">HP</span><span class="hp-val">${tu.hp}/${tu.maxHp}</span></div>
+            <div class="stat-line" style="margin-top:3px;"><span class="stat-label">HP</span><span class="hp-val">${formatHpDisplay(tu.hp)}/${formatStatDisplay(tu.maxHp)}</span></div>
             <div class="bar-bg"><div class="hp-fill" style="width:${hpPct}%"></div></div>
-            <div class="stat-line"><span class="stat-label">MP</span><span class="mp-val">${tu.mp}/${tu.maxMp}</span></div>
+            <div class="stat-line"><span class="stat-label">MP</span><span class="mp-val">${formatMpDisplay(tu.mp)}/${formatStatDisplay(tu.maxMp)}</span></div>
             <div class="bar-bg"><div class="mp-fill" style="width:${mpPct}%"></div></div>
           </button>
         `;
@@ -1824,8 +1830,8 @@ export function useFieldBagItem(itemId, overrideTargetId = null) {
       showBanner(`🧪 於旅途中使用【生命藥水】復活了 ${entry.name}（+${revHp} HP）！`);
     } else {
       const before = target.hp;
-      target.hp = Math.min(target.maxHp, target.hp + 600);
-      const gained = target.hp - before;
+      target.hp = Math.min(target.maxHp, Math.round(target.hp + 60));
+      const gained = Math.round(target.hp - before);
       if (fxPos) {
         rt.vfxEngine.spawn('heal', fxPos, { scale: 2.4, lightColor: '#69f0ae', silent: true, yOffset: 1.0 });
         spawnDamagePopup(fxPos, `+${gained} HP`, 'heal');
@@ -1835,8 +1841,8 @@ export function useFieldBagItem(itemId, overrideTargetId = null) {
   } else if (itemId === 'bread') {
     soundFX.play('item_use');
     const before = target.mp;
-    target.mp = Math.min(target.maxMp, target.mp + 120);
-    const gained = target.mp - before;
+    target.mp = Math.min(target.maxMp, Math.round(target.mp + 12));
+    const gained = Math.round(target.mp - before);
     if (fxPos) {
       rt.vfxEngine.spawn('heal', fxPos, { scale: 2.3, lightColor: '#4fc3f7', silent: true, yOffset: 1.0 });
       spawnDamagePopup(fxPos, `+${gained} MP`, 'crystal-up');
@@ -1846,8 +1852,8 @@ export function useFieldBagItem(itemId, overrideTargetId = null) {
     soundFX.play('status_cure');
     clearUnitStatuses(target);
     const before = target.hp;
-    target.hp = Math.min(target.maxHp, target.hp + 120);
-    const gained = target.hp - before;
+    target.hp = Math.min(target.maxHp, Math.round(target.hp + 12));
+    const gained = Math.round(target.hp - before);
     if (fxPos) {
       rt.vfxEngine.spawn('heal', fxPos, { scale: 2.3, lightColor: '#b9f6ca', silent: true, yOffset: 1.0 });
       spawnDamagePopup(fxPos, `🌿 +${gained} HP`, 'heal');
@@ -1891,9 +1897,9 @@ export function renderVictoryModal(rankResult = null) {
           <span>${entry.name} <span style="font-size:10px;color:#90a4ae;font-weight:600;">${tag}</span></span>
           <span class="lv-badge">Lv.${u.lv || 1}</span>
         </div>
-        <div class="stat-line"><span class="stat-label">HP</span><span class="hp-val">${u.hp}/${u.maxHp}</span></div>
+        <div class="stat-line"><span class="stat-label">HP</span><span class="hp-val">${formatHpDisplay(u.hp)}/${formatStatDisplay(u.maxHp)}</span></div>
         <div class="bar-bg"><div class="hp-fill" style="width:${hpPct}%"></div></div>
-        <div class="stat-line"><span class="stat-label">MP</span><span class="mp-val">${u.mp}/${u.maxMp}</span></div>
+        <div class="stat-line"><span class="stat-label">MP</span><span class="mp-val">${formatMpDisplay(u.mp)}/${formatStatDisplay(u.maxMp)}</span></div>
         <div class="bar-bg"><div class="mp-fill" style="width:${mpPct}%"></div></div>
       </div>
     `;
@@ -2122,7 +2128,7 @@ export function campfireBuyMp() {
     budget -= add;
   }
 
-  // 同步隊長出戰寵物 MP 至背包
+  // 同步玩家出戰寵物 MP 至背包
   syncActivePetToBag();
 
   soundFX.play('heal');
@@ -2136,9 +2142,11 @@ export function campfireSelectPlayerCrystal(crystalId) {
   if (!CRYSTAL_CATALOG[crystalId] || !rt.partyState[0]) return;
   soundFX.play('boost');
   rt.partyState[0].crystalId = crystalId;
+  rt.partyState[0].innateCrystal = { ...(CRYSTAL_CATALOG[crystalId].elem || {}) };
+  rt.partyState[0].resolvedElements = resolveUnitCrystalElements(rt.partyState[0], gameState.equipment);
   renderPartyPanel();
   renderCampfireModal();
-  showBanner(`💎 隊長「辛」已換裝【${CRYSTAL_CATALOG[crystalId].name}】！`);
+  showBanner(`💎 玩家「辛」已換裝【${CRYSTAL_CATALOG[crystalId].name}】！`);
 }
 
 export function campfireBuySealCard(qty = 1) {
@@ -2296,7 +2304,7 @@ export function renderCampfireModal() {
     const aiMembers = rt.partyState.filter(p => p.isAI);
     body.innerHTML = `
       <div class="camp-card">
-        <div style="font-size:12px;color:#ffe082;font-weight:700;">👑 隊長「辛」可自由更換 10 點屬性水晶（目前：${CRYSTAL_CATALOG[p1.crystalId].name}）</div>
+        <div style="font-size:12px;color:#ffe082;font-weight:700;">👑 玩家「辛」可自由更換 10 點屬性水晶（目前：${CRYSTAL_CATALOG[p1.crystalId].name}）</div>
         <div class="crystal-grid">
           ${Object.values(CRYSTAL_CATALOG).map(c => `
             <button class="crystal-opt-btn ${p1.crystalId === c.id ? 'active' : ''}" data-action="campfireSelectPlayerCrystal" data-arg="${c.id}">
@@ -2336,7 +2344,7 @@ export function renderCampfireModal() {
         </div>
       </div>
       <div class="camp-card">
-        <div style="font-size:12px;color:#80deea;font-weight:700;">🎒 戰鬥補給道具（戰鬥中由隊長使用）</div>
+        <div style="font-size:12px;color:#80deea;font-weight:700;">🎒 戰鬥補給道具（戰鬥中由玩家使用）</div>
         ${Object.values(ITEM_CATALOG).map(it => `
           <div class="camp-row" style="padding:5px 0;border-bottom:1px dashed rgba(255,255,255,0.08);">
             <div>
@@ -2353,7 +2361,7 @@ export function renderCampfireModal() {
       <div class="camp-card" style="font-size:11px;color:#b0bec5;line-height:1.5;">
         <strong style="color:#ffe082;">💡 荒漠經濟與異常防範提示</strong>
         <div>• 仙人掌怪會附加 <strong>🟣 劇毒</strong>、武裝骸骨會施放 <strong>🪨 石化</strong>、沙魔 BOSS 會觸發 <strong>😵 混亂</strong>，建議常備萬能淨化草！</div>
-        <div>• 挑戰北方 BOSS「荒漠狂暴沙魔（🔥7🟢3）」前，建議將隊長換裝為 <strong>💧10 純水水晶</strong>，攻防兩端皆可大幅受益！</div>
+        <div>• 挑戰北方 BOSS「荒漠狂暴沙魔（🔥7🟢3）」前，建議將玩家換裝為 <strong>💧10 純水水晶</strong>，攻防兩端皆可大幅受益！</div>
       </div>
     `;
   } else if (rt.currentCampTab === 'pets') {
@@ -2363,7 +2371,7 @@ export function renderCampfireModal() {
     body.innerHTML = `
       <div class="camp-card">
         <div style="display:flex;justify-content:space-between;align-items:center;">
-          <span style="font-size:12px;color:#ffe082;font-weight:700;">🐾 隊長「辛」已收服寵物一覽（共 ${gameState.capturedPets.length} 隻）</span>
+          <span style="font-size:12px;color:#ffe082;font-weight:700;">🐾 玩家「辛」已收服寵物一覽（共 ${gameState.capturedPets.length} 隻）</span>
           <button class="mini-action-btn" data-action="closeCampfireAndToggleModal" data-arg="bestiary-modal">📖 檢視魔物圖鑑</button>
         </div>
         <div style="font-size:10.5px;color:#b0bec5;">
@@ -2387,7 +2395,7 @@ export function renderCampfireModal() {
                   <span class="loyalty-pill ${isLowLoyalty ? 'low' : ''}">💖 忠誠 ${loyalty}</span>
                 </div>
                 <div style="font-size:10px;color:#b0bec5;margin-top:2px;">
-                  HP ${livePet.hp}/${livePet.maxHp} · MP ${livePet.mp}/${livePet.maxMp} · EXP ${livePet.exp || 0}/${livePet.nextExp || 100}
+                  HP ${formatHpDisplay(livePet.hp)}/${formatStatDisplay(livePet.maxHp)} · MP ${formatMpDisplay(livePet.mp)}/${formatStatDisplay(livePet.maxMp)} · EXP ${livePet.exp || 0}/${livePet.nextExp || 100}
                 </div>
                 <div style="font-size:10px;color:#80deea;margin-top:1px;">
                   技能：${livePet.skills.map(s => s.name).join(' / ')}
@@ -2442,4 +2450,403 @@ export function debugTestVictoryModal(gradePreset = 'S') {
   const rankResult = calcCompletionRank(mockState, GAME_DATA);
   openVictoryModal({ rankResult, fanfare: true });
   return rankResult;
+}
+
+
+// =========================================================================
+// B.2.1b: GM 職業切換與開局四步創角流程
+// =========================================================================
+
+export function gmSwitchPlayerJob(jobId) {
+  const p1 = rt.partyState[0];
+  if (!p1) return { ok: false, reason: '找不到玩家' };
+  const res = switchPlayerJob(p1, jobId, gameState.equipment);
+  if (!res.ok) return res;
+  soundFX.play('ui');
+  renderPartyPanel();
+  if (typeof renderPlayerModal === 'function') renderPlayerModal();
+  if (typeof renderSettingsModal === 'function') renderSettingsModal();
+  showBanner(`🛠️ [GM] 已切換玩家職業為【${res.job.name}】，成長率即時生效！`);
+  return res;
+}
+
+const CREATION_ELEM_META = {
+  earth: { label: '地', icon: '🪨', beats: '水', weakTo: '風' },
+  water: { label: '水', icon: '💧', beats: '火', weakTo: '地' },
+  fire:  { label: '火', icon: '🔥', beats: '風', weakTo: '水' },
+  wind:  { label: '風', icon: '🌪️', beats: '地', weakTo: '火' }
+};
+
+function _defaultCreationDraft() {
+  const cfg = GAME_DATA.creation || {};
+  return {
+    step: 1,
+    name: cfg.defaultName || '辛',
+    gender: cfg.defaultAppearance?.gender || 'male',
+    appearance: { ...(cfg.defaultAppearance || { gender: 'male', hairStyle: 'spiky', hairColor: '#e06938', outfitColor: '#39748a', skinColor: '#ffdbb8' }) },
+    crystalAlloc: { earth: 0, water: 5, fire: 5, wind: 0 },
+    statAlloc: { vit: 6, str: 6, tgh: 6, spd: 6, mag: 6 }
+  };
+}
+
+let _creationDraft = _defaultCreationDraft();
+let _creationPreviewTimer = null;
+let _creationPreviewFrame = 0;
+
+function _stopCreationPreviewAnim() {
+  if (_creationPreviewTimer) {
+    clearInterval(_creationPreviewTimer);
+    _creationPreviewTimer = null;
+  }
+}
+
+function _startCreationPreviewAnim() {
+  _stopCreationPreviewAnim();
+  const draw = () => {
+    const cv = document.getElementById('creation-preview-canvas');
+    if (!cv) { _stopCreationPreviewAnim(); return; }
+    renderPlayerPreviewCanvas(cv, _creationDraft.appearance, _creationPreviewFrame);
+    _creationPreviewFrame = (_creationPreviewFrame + 1) % 4;
+  };
+  draw();
+  _creationPreviewTimer = setInterval(draw, 220);
+}
+
+export function openCharacterCreation() {
+  _creationDraft = _defaultCreationDraft();
+  const el = document.getElementById('creation-modal');
+  if (!el) return;
+  resetOverworldJoystick();
+  el.classList.add('open');
+  renderCreationModal();
+}
+
+export function closeCharacterCreation() {
+  _stopCreationPreviewAnim();
+  const el = document.getElementById('creation-modal');
+  if (el) el.classList.remove('open');
+}
+
+function _buildCrystalCounterHint(alloc) {
+  const active = Object.entries(alloc).filter(([, v]) => v > 0);
+  if (active.length === 0) return '相剋循環：地 ➔ 水 ➔ 火 ➔ 風 ➔ 地（請分配滿 10 點）';
+  const beatsSet = new Set();
+  const weakSet = new Set();
+  active.forEach(([k]) => {
+    const m = CREATION_ELEM_META[k];
+    if (m) { beatsSet.add(m.beats); weakSet.add(m.weakTo); }
+  });
+  return `循環：地➔水➔火➔風➔地 ｜ 克制：【${Array.from(beatsSet).join('、')}】 ｜ 被克：【${Array.from(weakSet).join('、')}】`;
+}
+
+export function renderCreationModal() {
+  const cfg = GAME_DATA.creation || {};
+  const body = document.getElementById('creation-body');
+  const footer = document.getElementById('creation-footer');
+  const stepper = document.getElementById('creation-stepper');
+  const badge = document.getElementById('creation-step-badge');
+  if (!body || !footer || !stepper) return;
+
+  const step = _creationDraft.step;
+  if (badge) badge.textContent = `步驟 ${step} / 4`;
+
+  const stepLabels = ['1. 名稱', '2. 外觀', '3. 水晶', '4. 屬性'];
+  stepper.innerHTML = stepLabels.map((lbl, idx) => {
+    const n = idx + 1;
+    const cls = n === step ? 'active' : (n < step ? 'done' : '');
+    return `<div class="creation-step-pill ${cls}">${lbl}</div>`;
+  }).join('');
+
+  _stopCreationPreviewAnim();
+
+  if (step === 1) {
+    const genders = cfg.appearanceOptions?.genders || [{ id: 'male', label: '男性' }, { id: 'female', label: '女性' }];
+    const maxLen = cfg.maxNameLength || 10;
+    body.innerHTML = `
+      <div class="creation-notice">⚠️ ${cfg.noSaveNotice || '無存檔期間重新整理頁面需重新創角。'}</div>
+      <div>
+        <div class="creation-section-label">選擇性別</div>
+        <div class="creation-btn-row">
+          ${genders.map(g => `<button type="button" class="creation-choice-btn ${_creationDraft.gender === g.id ? 'active' : ''}" data-action="creationSelectGender" data-arg="${g.id}">${g.label}</button>`).join('')}
+        </div>
+      </div>
+      <div>
+        <div class="creation-section-label">角色名稱（最多 ${maxLen} 字，留白將套用預設名「${cfg.defaultName || '辛'}」）</div>
+        <input type="text" id="creation-name-input" class="creation-name-input" maxlength="${maxLen}" value="${String(_creationDraft.name || '').replace(/"/g, '&quot;')}" placeholder="輸入旅人名稱..." data-input="creationInputName" />
+      </div>
+      <div class="creation-hint-box">初始身分為<strong>旅人（無職）</strong>，未來可透過酒館轉介信前往職業公會就職五大正式職業。</div>
+    `;
+    footer.innerHTML = `
+      <span style="font-size:11px;color:#90a4ae;">步驟 1/4</span>
+      <button type="button" class="creation-nav-btn primary" id="btn-creation-next" data-action="creationNextStep">下一步</button>
+    `;
+  } else if (step === 2) {
+    const opt = cfg.appearanceOptions || {};
+    const app = _creationDraft.appearance;
+    body.innerHTML = `
+      <div class="creation-appearance-layout">
+        <div class="creation-preview-box">
+          <canvas id="creation-preview-canvas" class="creation-preview-canvas" width="96" height="96"></canvas>
+          <div style="font-size:11px;color:#ffd54f;font-weight:700;">${sanitizeCreationName(_creationDraft.name)}</div>
+          <div style="font-size:10px;color:#90a4ae;">探索／戰鬥同步</div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          <div>
+            <div class="creation-section-label">髮型</div>
+            <div class="creation-btn-row">
+              ${(opt.hairStyles || []).map(h => `<button type="button" class="creation-choice-btn ${app.hairStyle === h.id ? 'active' : ''}" data-action="creationSelectAppearance" data-arg="hairStyle" data-arg2="${h.id}">${h.label}</button>`).join('')}
+            </div>
+          </div>
+          <div>
+            <div class="creation-section-label">髮色</div>
+            <div class="creation-swatch-row">
+              ${(opt.hairColors || []).map(c => `<button type="button" class="creation-swatch-btn ${app.hairColor === c.hex ? 'active' : ''}" style="background:${c.hex};" title="${c.label}" aria-label="${c.label}" data-action="creationSelectAppearance" data-arg="hairColor" data-arg2="${c.hex}"></button>`).join('')}
+            </div>
+          </div>
+          <div>
+            <div class="creation-section-label">服裝主色</div>
+            <div class="creation-swatch-row">
+              ${(opt.outfitColors || []).map(c => `<button type="button" class="creation-swatch-btn ${app.outfitColor === c.hex ? 'active' : ''}" style="background:${c.hex};" title="${c.label}" aria-label="${c.label}" data-action="creationSelectAppearance" data-arg="outfitColor" data-arg2="${c.hex}"></button>`).join('')}
+            </div>
+          </div>
+          <div>
+            <div class="creation-section-label">膚色</div>
+            <div class="creation-swatch-row">
+              ${(opt.skinColors || []).map(c => `<button type="button" class="creation-swatch-btn ${app.skinColor === c.hex ? 'active' : ''}" style="background:${c.hex};" title="${c.label}" aria-label="${c.label}" data-action="creationSelectAppearance" data-arg="skinColor" data-arg2="${c.hex}"></button>`).join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    footer.innerHTML = `
+      <button type="button" class="creation-nav-btn" id="btn-creation-prev" data-action="creationPrevStep">上一步</button>
+      <button type="button" class="creation-nav-btn primary" id="btn-creation-next" data-action="creationNextStep">下一步</button>
+    `;
+    _startCreationPreviewAnim();
+  } else if (step === 3) {
+    const cCheck = validateCreationCrystal(_creationDraft.crystalAlloc);
+    const total = cCheck.total;
+    const targetTotal = cfg.crystalPointsTotal || 10;
+    const presets = cfg.crystalPresets || [];
+    const elems = cfg.crystalElements || ['earth', 'water', 'fire', 'wind'];
+    body.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+        <span class="creation-section-label" style="margin:0;">天生水晶（地／水／火／風）</span>
+        <span style="font-size:12px;font-weight:800;color:${cCheck.valid ? '#69f0ae' : '#ffab91'};">已分配 ${total} / ${targetTotal}</span>
+      </div>
+      <div class="creation-btn-row">
+        ${presets.map(p => `<button type="button" class="creation-choice-btn" data-action="creationApplyCrystalPreset" data-arg="${p.id}">${p.name}</button>`).join('')}
+      </div>
+      <div class="creation-alloc-list">
+        ${elems.map(el => {
+          const m = CREATION_ELEM_META[el];
+          const val = Number(_creationDraft.crystalAlloc[el] || 0);
+          return `
+            <div class="creation-alloc-row">
+              <strong style="font-size:12px;">${m.icon} ${m.label}屬</strong>
+              <span style="font-size:11px;color:#90a4ae;">克${m.beats}・怕${m.weakTo}</span>
+              <div class="creation-alloc-controls">
+                <button type="button" class="creation-step-btn" data-action="creationStepCrystal" data-arg="${el}" data-arg2="-1" data-arg2-type="number" ${val <= 0 ? 'disabled' : ''}>-</button>
+                <span class="creation-alloc-val">${val}</span>
+                <button type="button" class="creation-step-btn" data-action="creationStepCrystal" data-arg="${el}" data-arg2="1" data-arg2-type="number" ${total >= targetTotal ? 'disabled' : ''}>+</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+      <div class="creation-hint-box">${_buildCrystalCounterHint(_creationDraft.crystalAlloc)}</div>
+    `;
+    footer.innerHTML = `
+      <button type="button" class="creation-nav-btn" id="btn-creation-prev" data-action="creationPrevStep">上一步</button>
+      <button type="button" class="creation-nav-btn primary" id="btn-creation-next" data-action="creationNextStep" ${cCheck.valid ? '' : 'disabled'}>下一步</button>
+    `;
+  } else {
+    const sCheck = validateCreationStats(_creationDraft.statAlloc);
+    const total = sCheck.total;
+    const targetTotal = cfg.statPointsTotal || 30;
+    const maxPer = cfg.statMaxPerAttr ?? 15;
+    const base = cfg.creationBaseStats || { vit: 22, str: 14, tgh: 14, spd: 21, mag: 8 };
+    const labels = cfg.statLabels || { vit: '體力', str: '力量', tgh: '強度', spd: '速度', mag: '魔法' };
+    const presets = cfg.statPresets || [];
+    const previewUnit = {
+      id: 'p1',
+      lv: 1,
+      jobId: 'traveler',
+      baseStats: computeCreationBaseStats(_creationDraft.statAlloc),
+      allocatedStats: { vit: 0, str: 0, tgh: 0, spd: 0, mag: 0 },
+      innateCrystal: { ..._creationDraft.crystalAlloc }
+    };
+    const d = computeUnitDerivedStats(previewUnit, gameState.equipment);
+    body.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+        <span class="creation-section-label" style="margin:0;">初始屬性配點（單項上限 ${maxPer}）</span>
+        <span style="font-size:12px;font-weight:800;color:${sCheck.valid ? '#69f0ae' : '#ffab91'};">已分配 ${total} / ${targetTotal}</span>
+      </div>
+      <div class="creation-btn-row">
+        ${presets.map(p => `<button type="button" class="creation-choice-btn" id="btn-stat-preset-${p.id}" data-action="creationApplyStatPreset" data-arg="${p.id}">${p.name}</button>`).join('')}
+      </div>
+      <div class="creation-alloc-list">
+        ${['vit', 'str', 'tgh', 'spd', 'mag'].map(k => {
+          const val = Number(_creationDraft.statAlloc[k] || 0);
+          const sumVal = base[k] + val;
+          return `
+            <div class="creation-alloc-row">
+              <strong style="font-size:12px;">${labels[k]}</strong>
+              <span style="font-size:11px;color:#90a4ae;">底 ${base[k]} + ${val} = <strong style="color:#fff;">${sumVal}</strong></span>
+              <div class="creation-alloc-controls">
+                <button type="button" class="creation-step-btn" data-action="creationStepStat" data-arg="${k}" data-arg2="-1" data-arg2-type="number" ${val <= 0 ? 'disabled' : ''}>-</button>
+                <span class="creation-alloc-val">${val}</span>
+                <button type="button" class="creation-step-btn" data-action="creationStepStat" data-arg="${k}" data-arg2="1" data-arg2-type="number" ${(val >= maxPer || total >= targetTotal) ? 'disabled' : ''}>+</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+      <div class="creation-derived-grid" id="creation-derived-preview">
+        <div class="creation-derived-pill">HP<strong>${d.maxHp}</strong></div>
+        <div class="creation-derived-pill">MP<strong>${d.maxMp}</strong></div>
+        <div class="creation-derived-pill">攻擊<strong>${d.atk}</strong></div>
+        <div class="creation-derived-pill">防禦<strong>${d.def}</strong></div>
+        <div class="creation-derived-pill">敏捷<strong>${d.agi}</strong></div>
+        <div class="creation-derived-pill">精神<strong>${d.mnd}</strong></div>
+        <div class="creation-derived-pill">回復<strong>${d.rec}</strong></div>
+        <div class="creation-derived-pill">職業<strong>旅人</strong></div>
+      </div>
+    `;
+    footer.innerHTML = `
+      <button type="button" class="creation-nav-btn" id="btn-creation-prev" data-action="creationPrevStep">上一步</button>
+      <button type="button" class="creation-nav-btn primary" id="btn-creation-complete" data-action="completeCharacterCreation" ${sCheck.valid ? '' : 'disabled'}>完成創角</button>
+    `;
+  }
+}
+
+export function creationSelectGender(gender) {
+  _creationDraft.gender = gender === 'female' ? 'female' : 'male';
+  _creationDraft.appearance.gender = _creationDraft.gender;
+  soundFX.play('ui');
+  renderCreationModal();
+}
+
+export function creationInputName(event, inputEl) {
+  const el = inputEl || event?.target;
+  if (!el) return;
+  _creationDraft.name = el.value;
+}
+
+export function creationSelectAppearance(field, value) {
+  if (!field) return;
+  _creationDraft.appearance[field] = value;
+  soundFX.play('ui');
+  renderCreationModal();
+}
+
+export function creationApplyCrystalPreset(presetId) {
+  const p = (GAME_DATA.creation?.crystalPresets || []).find(it => it.id === presetId);
+  if (!p) return;
+  _creationDraft.crystalAlloc = { earth: 0, water: 0, fire: 0, wind: 0, ...p.alloc };
+  soundFX.play('ui');
+  renderCreationModal();
+}
+
+export function creationStepCrystal(elem, delta) {
+  const cfg = GAME_DATA.creation || {};
+  const targetTotal = cfg.crystalPointsTotal || 10;
+  const cur = Number(_creationDraft.crystalAlloc[elem] || 0);
+  const total = Object.values(_creationDraft.crystalAlloc).reduce((s, v) => s + Number(v || 0), 0);
+  const next = cur + Number(delta || 0);
+  if (next < 0 || next > targetTotal) return;
+  if (delta > 0 && total >= targetTotal) return;
+  _creationDraft.crystalAlloc[elem] = next;
+  soundFX.play('ui');
+  renderCreationModal();
+}
+
+export function creationApplyStatPreset(presetId) {
+  const p = (GAME_DATA.creation?.statPresets || []).find(it => it.id === presetId);
+  if (!p) return;
+  _creationDraft.statAlloc = { vit: 0, str: 0, tgh: 0, spd: 0, mag: 0, ...p.alloc };
+  soundFX.play('ui');
+  renderCreationModal();
+}
+
+export function creationStepStat(statKey, delta) {
+  const cfg = GAME_DATA.creation || {};
+  const targetTotal = cfg.statPointsTotal || 30;
+  const maxPer = cfg.statMaxPerAttr ?? 15;
+  const cur = Number(_creationDraft.statAlloc[statKey] || 0);
+  const total = Object.values(_creationDraft.statAlloc).reduce((s, v) => s + Number(v || 0), 0);
+  const next = cur + Number(delta || 0);
+  if (next < 0 || next > maxPer) return;
+  if (delta > 0 && total >= targetTotal) return;
+  _creationDraft.statAlloc[statKey] = next;
+  soundFX.play('ui');
+  renderCreationModal();
+}
+
+export function creationPrevStep() {
+  if (_creationDraft.step > 1) {
+    _creationDraft.step -= 1;
+    soundFX.play('ui');
+    renderCreationModal();
+  }
+}
+
+export function creationNextStep() {
+  if (_creationDraft.step === 1) {
+    _creationDraft.name = sanitizeCreationName(_creationDraft.name);
+  } else if (_creationDraft.step === 3) {
+    if (!validateCreationCrystal(_creationDraft.crystalAlloc).valid) return;
+  }
+  if (_creationDraft.step < 4) {
+    _creationDraft.step += 1;
+    soundFX.play('ui');
+    renderCreationModal();
+  }
+}
+
+export function completeCharacterCreation() {
+  const p1 = rt.partyState[0];
+  if (!p1) return { ok: false, reason: '找不到玩家單位' };
+  const payload = {
+    name: sanitizeCreationName(_creationDraft.name),
+    gender: _creationDraft.gender,
+    appearance: { ..._creationDraft.appearance, gender: _creationDraft.gender },
+    crystalAlloc: { ..._creationDraft.crystalAlloc },
+    statAlloc: { ..._creationDraft.statAlloc }
+  };
+  const res = applyCreationToPlayer(p1, payload, gameState.equipment);
+  if (!res.ok) return res;
+
+  // 同步探索與戰鬥玩家 Sprite 外觀
+  const meshes = [rt.owPartyMembers?.[0]?.mesh, p1.mesh].filter(Boolean);
+  refreshPlayerSpriteSheet(p1.appearance, meshes);
+
+  gameState.creationCompleted = true;
+  closeCharacterCreation();
+  soundFX.play('camp_rest');
+  renderPartyPanel();
+  showBanner(`✨ 歡迎旅人【${p1.name}】踏上旅程！用 WASD 或左下方向鍵探索荒漠營地與幽暗遺跡！`);
+  return res;
+}
+
+export function gmSkipCreation() {
+  _creationDraft = _defaultCreationDraft();
+  return completeCharacterCreation();
+}
+
+
+export function setBattleEntranceEnabled(flag) {
+  const s = ensureGameSettings();
+  s.battleEntranceEnabled = Boolean(flag);
+  if (typeof renderSettingsModal === 'function') renderSettingsModal();
+  return s.battleEntranceEnabled;
+}
+
+export function toggleBattleEntranceEnabled() {
+  const s = ensureGameSettings();
+  const next = s.battleEntranceEnabled === false;
+  setBattleEntranceEnabled(next);
+  soundFX.play('ui');
+  showBanner(next ? '🎬 已開啟戰鬥入場演出（開戰時可點擊或按鍵跳過）' : '⚡ 已關閉戰鬥入場演出（開戰立即入陣）');
+  return next;
 }

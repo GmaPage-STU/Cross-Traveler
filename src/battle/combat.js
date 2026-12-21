@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BESTIARY_CATALOG, CAPTURED_MONSTER_TEMPLATES, ENEMY_FORMATIONS, ITEM_CATALOG, PARTY_TEMPLATE, STATUS_META } from '../data/gameData.js';
-import { GAME_RULES, PIXEL_ICONS, applyGuardDamageReduction, calcCaptureRate, calcCrystalMultiplier, clearUnitStatuses, ensureStatuses, formatCrystalLabel, recordBestiary, soundFX } from '../data/rules.js';
+import { GAME_RULES, PIXEL_ICONS, applyDerivedStatsToUnit, applyGuardDamageReduction, calcCaptureRate, calcCrystalMultiplier, clearUnitStatuses, ensureStatuses, formatCrystalLabel, recordBestiary, resolveUnitCrystalElements, rollPetIndividualVariance, soundFX } from '../data/rules.js';
 import { hooks } from '../core/hooks.js';
 import { gameState, rt, syncActivePetToBag } from '../core/state.js';
 import { CommandDispatcher } from '../core/dispatcher.js';
@@ -13,8 +13,13 @@ export function initPartyBattleUnits() {
   if (gameState.partyInitialized && rt.partyState.length > 0) return;
 
   rt.partyState = JSON.parse(JSON.stringify(PARTY_TEMPLATE));
+  rt.partyState.forEach((p) => {
+    const eqMap = (p.id === 'p1' && !p.isAI) ? gameState.equipment : null;
+    applyDerivedStatsToUnit(p, { fullRestore: true, equippedMap: eqMap });
+    if (p.pet) applyDerivedStatsToUnit(p.pet, { fullRestore: true });
+  });
 
-  // 初始化隊長寵物背包 (放入初始水龍蜥，後續封印收服的新魔物皆會加入此陣列)
+  // 初始化玩家寵物背包 (放入初始水龍蜥，後續封印收服的新魔物皆會加入此陣列)
   if (gameState.capturedPets.length === 0 && rt.partyState[0]?.pet) {
     gameState.capturedPets.push(JSON.parse(JSON.stringify(rt.partyState[0].pet)));
     gameState.activePetId = rt.partyState[0].pet.id;
@@ -109,6 +114,7 @@ export function startBattleEncounter(formationKey = 'boss_sand', keepPartyStatus
   // 依 GAME_DATA.formations 生成本場敵方魔物與 3D 投影弱點 HUD
   const formation = ENEMY_FORMATIONS[formationKey] || ENEMY_FORMATIONS.boss_sand;
   rt.enemyState = JSON.parse(JSON.stringify(formation));
+  rt.enemyState.forEach((e) => applyDerivedStatsToUnit(e, { fullRestore: true }));
 
   const overlayEl = document.getElementById('enemy-overlays');
   if (overlayEl) overlayEl.innerHTML = '';
@@ -181,7 +187,191 @@ export function startBattleEncounter(formationKey = 'boss_sand', keepPartyStatus
   if (rt.sealGroundRing) rt.sealGroundRing.visible = false;
   if (typeof hooks.syncBattleTargetMarker === 'function') hooks.syncBattleTargetMarker(0);
 
+  const entranceEnabled = (!gameState.settings || gameState.settings.battleEntranceEnabled !== false);
+  if (entranceEnabled) {
+    startBattleEntrance(Boolean(boss), boss?.name || '');
+  } else {
+    finishBattleEntrance(true);
+  }
+}
+
+let _entranceSkipBound = false;
+function _onEntranceSkipKey(ev) {
+  if (!rt.battleEntrance || !rt.battleEntrance.active) return;
+  if (ev.key === ' ' || ev.key === 'Enter' || ev.key === 'Escape') {
+    ev.preventDefault();
+    skipBattleEntrance();
+  }
+}
+function _onEntranceSkipPointer() {
+  if (!rt.battleEntrance || !rt.battleEntrance.active) return;
+  // 稍微防呆：避免與觸發遇敵的同一次點擊重疊
+  if (performance.now() - rt.battleEntrance.startTime < 120) return;
+  skipBattleEntrance();
+}
+function _bindEntranceSkipListeners() {
+  if (_entranceSkipBound || typeof window === 'undefined') return;
+  _entranceSkipBound = true;
+  window.addEventListener('keydown', _onEntranceSkipKey, true);
+  window.addEventListener('pointerdown', _onEntranceSkipPointer, true);
+}
+function _unbindEntranceSkipListeners() {
+  if (!_entranceSkipBound || typeof window === 'undefined') return;
+  _entranceSkipBound = false;
+  window.removeEventListener('keydown', _onEntranceSkipKey, true);
+  window.removeEventListener('pointerdown', _onEntranceSkipPointer, true);
+}
+
+export function startBattleEntrance(isBoss = false, bossName = '') {
+  const cfg = GAME_RULES.battleEntrance || {};
+  const durationMs = isBoss ? Number(cfg.bossDurationMs || 2100) : Number(cfg.normalDurationMs || 1450);
+  const pOffX = Number(cfg.partyOffsetX ?? 5.4);
+  const pOffZ = Number(cfg.partyOffsetZ ?? 1.35);
+  const eOffX = Number(cfg.enemyOffsetX ?? -5.4);
+  const eOffZ = Number(cfg.enemyOffsetZ ?? 0.45);
+  const staggerMs = Number(cfg.staggerMs ?? 85);
+  const walkBobAmp = Number(cfg.walkBobAmp ?? 0.14);
+
+  const actors = [];
+  let pIdx = 0;
+  rt.partyState.forEach((p) => {
+    const isInParty = p.inParty !== false;
+    if (p.mesh && isInParty && p.hp > 0) {
+      const startPos = p.basePos.clone().add(new THREE.Vector3(pOffX, 0, pOffZ));
+      p.mesh.position.copy(startPos);
+      actors.push({ unit: p, startPos, endPos: p.basePos.clone(), delay: pIdx * staggerMs });
+      pIdx++;
+    }
+    if (p.pet && p.pet.mesh && isInParty && p.hasPet && p.pet.hp > 0) {
+      const startPos = p.pet.basePos.clone().add(new THREE.Vector3(pOffX, 0, pOffZ));
+      p.pet.mesh.position.copy(startPos);
+      actors.push({ unit: p.pet, startPos, endPos: p.pet.basePos.clone(), delay: pIdx * staggerMs });
+      pIdx++;
+    }
+  });
+
+  rt.enemyState.forEach((e, eIdx) => {
+    if (e.mesh && e.hp > 0) {
+      const startPos = e.basePos.clone().add(new THREE.Vector3(eOffX, 0, eOffZ));
+      e.mesh.position.copy(startPos);
+      actors.push({ unit: e, startPos, endPos: e.basePos.clone(), delay: eIdx * staggerMs });
+    }
+  });
+
+  const savedCamPos = rt.desiredCamPos.clone();
+  if (isBoss) {
+    rt.desiredCamPos.set(
+      savedCamPos.x,
+      savedCamPos.y + Number(cfg.bossCamPushY ?? -0.35),
+      savedCamPos.z + Number(cfg.bossCamPushZ ?? -1.45)
+    );
+    rt.camShakeTime = 0.28;
+    rt.camShakeIntensity = 0.08;
+  }
+
+  rt.isExecuting = true;
+  if (typeof document !== 'undefined' && document.body) {
+    document.body.classList.add('battle-entrance-active');
+    const drawer = document.getElementById('command-drawer');
+    if (drawer) drawer.style.display = 'none';
+    const startBtn = document.getElementById('start-turn-btn');
+    if (startBtn) startBtn.disabled = true;
+
+    const banner = document.getElementById('battle-entrance-banner');
+    const titleEl = document.getElementById('battle-entrance-title');
+    if (banner && titleEl) {
+      titleEl.textContent = isBoss
+        ? (bossName ? `🔥 強敵現身！【${bossName}】` : (cfg.bossBannerText || '🔥 強敵現身！BOSS 戰開始！'))
+        : (cfg.normalBannerText || '⚔️ 遭遇敵群！全員就位！');
+      banner.classList.toggle('boss', isBoss);
+      banner.classList.add('open');
+    }
+  }
+
+  rt.battleEntrance = {
+    active: true,
+    isBoss,
+    startTime: performance.now(),
+    durationMs,
+    walkBobAmp,
+    savedCamPos,
+    actors
+  };
+
+  _bindEntranceSkipListeners();
+}
+
+export function updateBattleEntrance(nowMs = performance.now()) {
+  const ent = rt.battleEntrance;
+  if (!ent || !ent.active) return;
+
+  const elapsed = Math.max(0, nowMs - ent.startTime);
+  const moveSpan = Math.max(320, ent.durationMs - 260);
+
+  ent.actors.forEach(({ unit, startPos, endPos, delay }) => {
+    if (!unit.mesh) return;
+    const raw = (elapsed - delay) / Math.max(260, moveSpan - delay * 0.45);
+    const u = Math.max(0, Math.min(1, raw));
+    if (u >= 1) {
+      unit.mesh.position.copy(endPos);
+    } else {
+      const ease = 1 - Math.pow(1 - u, 3);
+      const bob = Math.abs(Math.sin(u * Math.PI * 3.5)) * ent.walkBobAmp * (1 - u * 0.25);
+      unit.mesh.position.set(
+        startPos.x + (endPos.x - startPos.x) * ease,
+        endPos.y + bob,
+        startPos.z + (endPos.z - startPos.z) * ease
+      );
+    }
+  });
+
+  // Boss 戰鏡頭在後半段平滑退回標準戰鬥視角
+  if (ent.isBoss && elapsed > ent.durationMs * 0.55) {
+    rt.desiredCamPos.lerp(ent.savedCamPos, 0.14);
+  }
+
+  if (elapsed >= ent.durationMs) {
+    finishBattleEntrance(false);
+  }
+}
+
+export function finishBattleEntrance(immediate = false) {
+  const ent = rt.battleEntrance;
+  _unbindEntranceSkipListeners();
+
+  // 確保敵我全體與寵物精準歸位至陣位 basePos 並回復待機動畫
+  rt.partyState.forEach((p) => {
+    if (p.mesh && p.basePos) p.mesh.position.copy(p.basePos);
+    if (p.animator) p.animator.playState('idle');
+    if (p.pet && p.pet.mesh && p.pet.basePos) p.pet.mesh.position.copy(p.pet.basePos);
+    if (p.pet && p.pet.animator) p.pet.animator.playState('idle');
+  });
+  rt.enemyState.forEach((e) => {
+    if (e.mesh && e.basePos) e.mesh.position.copy(e.basePos);
+    if (e.animator) e.animator.playState('idle');
+  });
+
+  if (ent && ent.savedCamPos) {
+    rt.desiredCamPos.copy(ent.savedCamPos);
+  }
+  rt.battleEntrance = null;
+
+  if (typeof document !== 'undefined' && document.body) {
+    document.body.classList.remove('battle-entrance-active');
+    const banner = document.getElementById('battle-entrance-banner');
+    if (banner) {
+      banner.classList.remove('open');
+      banner.classList.remove('boss');
+    }
+  }
+
   prepareCommandPhase();
+}
+
+export function skipBattleEntrance() {
+  if (!rt.battleEntrance || !rt.battleEntrance.active) return false;
+  finishBattleEntrance(true);
+  return true;
 }
 
 // 任務 1.4 / 4D: 統一戰鬥指令派發層 — 收攏本地操作、AI 決策與未來 WebSocket 遠端封包
@@ -238,7 +428,7 @@ export function prepareCommandPhase() {
 export const sleep = (ms) => new Promise(r => setTimeout(r, ms / rt.speedMult));
 
 export async function executeTurn() {
-  if (rt.isExecuting) return;
+  if (rt.isExecuting || rt.battleEntrance?.active) return;
   if (typeof hooks.closeBattleOrdersMenu === 'function') hooks.closeBattleOrdersMenu();
   if (typeof hooks.closeMobilePartyCard === 'function') hooks.closeMobilePartyCard();
   if (typeof hooks.closeCommandPopovers === 'function') hooks.closeCommandPopovers();
@@ -303,7 +493,7 @@ export async function executeTurn() {
     const st = ensureStatuses(unit);
     if (st.poison > 0) {
       const poisonDmg = Math.max(1, Math.round(unit.maxHp * rCombat.poisonMaxHpRatio));
-      unit.hp = Math.max(1, unit.hp - poisonDmg);
+      unit.hp = Math.max(1, Math.round(unit.hp - poisonDmg));
       if (unit.mesh) {
         rt.vfxEngine.spawn('status_poison', unit.mesh.position, { scale: 1.8, silent: true, yOffset: 0.9 });
         hooks.spawnDamagePopup(unit.mesh.position, `🟣 劇毒 -${poisonDmg}`, 'poison-txt');
@@ -331,7 +521,7 @@ export async function executeTurn() {
       if (boss.spriteId === 'e6') {
         const fallenMinion = rt.enemyState.find(e => !e.isBoss && e.hp <= 0 && !e.captured);
         if (fallenMinion) {
-          fallenMinion.hp = Math.round(fallenMinion.maxHp * 0.55);
+          fallenMinion.hp = Math.max(1, Math.round(fallenMinion.maxHp * 0.55));
           fallenMinion.shield = fallenMinion.maxShield;
           fallenMinion.broken = false;
           if (fallenMinion.mesh) fallenMinion.mesh.visible = true;
@@ -411,17 +601,13 @@ export function applyExpToUnit(unit, expGain) {
     unit.exp -= unit.nextExp;
     unit.lv += 1;
     unit.nextExp = Math.round(unit.nextExp * rExp.nextExpGrowth);
-    unit.maxHp = Math.round(unit.maxHp * rExp.hpGrowth);
-    unit.maxMp = Math.round(unit.maxMp * rExp.mpGrowth);
-    unit.hp = unit.maxHp;
-    unit.mp = unit.maxMp;
-    unit.atkMult = Number((unit.atkMult + rExp.atkMultStep).toFixed(2));
-    unit.agi = (unit.agi || 90) + rExp.agiStep;
     // 任務 3.3.1：主角升級時獲得 +1 可分配能力點數
     if (unit.id === 'p1' && !unit.isAI) {
       hooks.ensurePlayerStatState(unit);
       unit.statPoints += 1;
     }
+    const eqMap = (unit.id === 'p1' && !unit.isAI) ? gameState.equipment : null;
+    applyDerivedStatsToUnit(unit, { fullRestore: true, equippedMap: eqMap });
     leveledUp = true;
   }
   return leveledUp;
@@ -440,7 +626,7 @@ export function grantBattleExpToParty(expGain) {
       if (p.pet.mesh) hooks.spawnDamagePopup(p.pet.mesh.position, `⬆️ 寵物升級 Lv.${p.pet.lv}`, 'seal-txt');
     }
   });
-  // 同步隊長出戰寵物最新等級、血魔與忠誠度回背包
+  // 同步玩家出戰寵物最新等級、血魔與忠誠度回背包
   syncActivePetToBag();
   if (typeof hooks.syncPlayerStatBadge === 'function') hooks.syncPlayerStatBadge();
   return leveled;
@@ -569,6 +755,8 @@ export async function runSealCardAction(act) {
       newPet.name = `${tpl.name} #${sameSpeciesCount + 1}`;
     }
     newPet.loyalty = tpl.loyalty ?? 72;
+    newPet.individualVariance = rollPetIndividualVariance();
+    applyDerivedStatsToUnit(newPet, { fullRestore: true });
     gameState.capturedPets.push(newPet);
     recordBestiary(key, 'captured');
 
@@ -609,9 +797,9 @@ export async function runAllyAttackAction(act) {
   await sleep(160);
 
   const rCombat = GAME_RULES.combat;
-  const rawTap = Math.max(1, Math.floor(rCombat.baseDmgMin * 0.25));
+  const rawTap = Math.max(1, Math.round(rCombat.baseDmgMin * 0.25));
   const dmg = ally.hp > 1 ? Math.min(ally.hp - 1, rawTap) : 0;
-  ally.hp = Math.max(1, ally.hp - dmg);
+  ally.hp = Math.max(1, Math.round(ally.hp - dmg));
 
   if (typeof soundFX !== 'undefined' && soundFX.play) soundFX.play('hit');
   if (ally.mesh && typeof rt.vfxEngine !== 'undefined' && rt.vfxEngine.spawn) {
@@ -663,39 +851,39 @@ export async function runBattleItemAction(act) {
   if (itemId === 'potion') {
     soundFX.play('item_use');
     if (target.hp <= 0) {
-      const revHp = Math.round(target.maxHp * 0.30);
+      const revHp = Math.max(1, Math.round(target.maxHp * 0.30));
       target.hp = revHp;
       clearUnitStatuses(target);
       if (target.mesh) target.mesh.visible = true;
       rt.vfxEngine.spawn('heal', target.mesh.position, { scale: 2.6, lightColor: '#ff8a80', silent: true, yOffset: 1.0 });
-      hooks.spawnDamagePopup(target.mesh.position, `✨ 復活 +${revHp}`, 'heal');
+      hooks.spawnDamagePopup(target.mesh.position, `✨ 復活 +${Math.max(1, Math.round(revHp))}`, 'heal');
       hooks.showBanner(`🧪 ${actor.name} 使用【生命藥水】成功復活倒地的 ${target.name}（+${revHp} HP）！`);
     } else {
-      const healAmt = Math.min(600, target.maxHp - target.hp);
-      target.hp = Math.min(target.maxHp, target.hp + 600);
+      const healAmt = Math.round(Math.min(60, target.maxHp - target.hp));
+      target.hp = Math.min(target.maxHp, Math.round(target.hp + 60));
       rt.vfxEngine.spawn('heal', target.mesh.position, { scale: 2.3, silent: true, yOffset: 1.0 });
-      hooks.spawnDamagePopup(target.mesh.position, `+${healAmt || 600} HP`, 'heal');
-      hooks.showBanner(`🧪 ${actor.name} 對 ${target.name} 使用【生命藥水】恢復 600 HP！`);
+      hooks.spawnDamagePopup(target.mesh.position, `+${Math.round(healAmt) || 60} HP`, 'heal');
+      hooks.showBanner(`🧪 ${actor.name} 對 ${target.name} 使用【生命藥水】恢復 60 HP！`);
     }
   } else if (itemId === 'bread') {
     soundFX.play('item_use');
     if (target.hp <= 0) {
       hooks.showBanner(`🥖 ${target.name} 已倒地，無法食用【旅人麵包】！`);
     } else {
-      const mpGain = Math.min(120, target.maxMp - target.mp);
-      target.mp = Math.min(target.maxMp, target.mp + 120);
+      const mpGain = Math.round(Math.min(12, target.maxMp - target.mp));
+      target.mp = Math.min(target.maxMp, Math.round(target.mp + 12));
       rt.vfxEngine.spawn('heal', target.mesh.position, { scale: 2.2, lightColor: '#4fc3f7', silent: true, yOffset: 1.0 });
-      hooks.spawnDamagePopup(target.mesh.position, `+${mpGain || 120} MP`, 'crystal-up');
-      hooks.showBanner(`🥖 ${actor.name} 遞出【旅人麵包】，為 ${target.name} 恢復 120 MP！`);
+      hooks.spawnDamagePopup(target.mesh.position, `+${Math.round(mpGain) || 12} MP`, 'crystal-up');
+      hooks.showBanner(`🥖 ${actor.name} 遞出【旅人麵包】，為 ${target.name} 恢復 12 MP！`);
     }
   } else if (itemId === 'herb') {
     soundFX.play('status_cure');
     clearUnitStatuses(target);
     if (target.hp > 0) {
-      target.hp = Math.min(target.maxHp, target.hp + 120);
+      target.hp = Math.min(target.maxHp, Math.round(target.hp + 12));
     }
     rt.vfxEngine.spawn('heal', target.mesh.position, { scale: 2.3, lightColor: '#b9f6ca', silent: true, yOffset: 1.0 });
-    hooks.spawnDamagePopup(target.mesh.position, '🌿 異常淨化 +120', 'heal');
+    hooks.spawnDamagePopup(target.mesh.position, '🌿 異常淨化 +12', 'heal');
     hooks.showBanner(`🌿 ${actor.name} 使用【萬能淨化草】解除 ${target.name} 所有異常狀態！`);
   }
 
@@ -734,8 +922,8 @@ export async function runPlayerOrPetAction(act) {
       actor.mesh.position.x -= 0.85;
       if (actor.animator) actor.animator.playState('attack');
       await sleep(160);
-      const dmg = Math.floor((rCombat.confuseBaseDmgMin + Math.random() * rCombat.confuseBaseDmgRand) * (actor.atkMult || 1.0));
-      pick.unit.hp = Math.max(0, pick.unit.hp - dmg);
+      const dmg = Math.max(1, Math.round((rCombat.confuseBaseDmgMin + Math.random() * rCombat.confuseBaseDmgRand) * (actor.atkMult || 1.0)));
+      pick.unit.hp = Math.max(0, Math.round(pick.unit.hp - dmg));
       rt.vfxEngine.spawn('status_confuse', pick.unit.mesh.position, { scale: 2.0, yOffset: 0.9 });
       hooks.spawnDamagePopup(pick.unit.mesh.position, `😵 -${dmg}`, 'confuse-txt');
       await sleep(360);
@@ -757,14 +945,14 @@ export async function runPlayerOrPetAction(act) {
       if (actor.animator) actor.animator.playState('attack');
       await sleep(170);
 
-      const atkCrystal = actor.crystal || act.owner?.crystalId;
+      const atkCrystal = resolveUnitCrystalElements(actor, null);
       const crystalMult = calcCrystalMultiplier(atkCrystal, randTarget.crystal);
       const breakMult = randTarget.broken ? rCombat.breakMult : 1.0;
-      const rawDmg = Math.floor(
+      const rawDmg = Math.max(1, Math.round(
         (rLoyalty.nonoBaseDmgMin + Math.random() * rLoyalty.nonoBaseDmgRand) *
         rLoyalty.nonoDamageMult * (actor.atkMult || 1.0) * crystalMult * breakMult
-      );
-      randTarget.hp = Math.max(0, randTarget.hp - rawDmg);
+      ));
+      randTarget.hp = Math.max(0, Math.round(randTarget.hp - rawDmg));
 
       rt.vfxEngine.spawn('qiankun', randTarget.mesh.position, { scale: 2.5, noDarkCast: true, yOffset: randTarget.scale * 0.5 });
       hooks.spawnDamagePopup(randTarget.mesh.position, `💢 叛逆暴走! ${rawDmg}`, 'nono-txt');
@@ -816,12 +1004,12 @@ export async function runPlayerOrPetAction(act) {
       if (actor.animator) actor.animator.playState('attack');
       rt.partyState.forEach((p, idx) => {
         if (p.inParty !== false && p.hp > 0) {
-          const healAmt = Math.floor(rCombat.healBase * (1 + boost * rCombat.healBoostStep));
-          p.hp = Math.min(p.maxHp, p.hp + healAmt);
+          const healAmt = Math.max(1, Math.round(rCombat.healBase * (1 + boost * rCombat.healBoostStep)));
+          p.hp = Math.min(p.maxHp, Math.round(p.hp + healAmt));
           rt.vfxEngine.spawn('heal', p.mesh.position, { silent: idx > 0, yOffset: 1.0 });
-          hooks.spawnDamagePopup(p.mesh.position, `+${healAmt}`, 'heal');
+          hooks.spawnDamagePopup(p.mesh.position, `+${Math.max(1, Math.round(healAmt))}`, 'heal');
           if (p.hasPet && p.pet.hp > 0) {
-            p.pet.hp = Math.min(p.pet.maxHp, p.pet.hp + Math.floor(healAmt * rCombat.healPetRatio));
+            p.pet.hp = Math.min(p.pet.maxHp, Math.round(p.pet.hp + Math.max(1, Math.round(healAmt * rCombat.healPetRatio))));
             rt.vfxEngine.spawn('heal', p.pet.mesh.position, { silent: true, scale: 1.9, yOffset: 0.9 });
           }
         }
@@ -895,15 +1083,15 @@ export async function runPlayerOrPetAction(act) {
       const lvAtkMult = actor.atkMult || 1.0;
 
       // Sprint 3: 套用 10 點屬性水晶相剋倍率
-      const atkCrystal = act.isPet ? (actor.crystal || act.owner?.crystalId) : actor.crystalId;
+      const atkCrystal = act.isPet ? resolveUnitCrystalElements(actor, null) : resolveUnitCrystalElements(actor, (actor.id === 'p1' && !actor.isAI) ? gameState.equipment : null);
       const crystalMult = calcCrystalMultiplier(atkCrystal, target.crystal);
 
-      const rawDmg = Math.floor(
+      const rawDmg = Math.max(1, Math.round(
         (rCombat.baseDmgMin + Math.random() * rCombat.baseDmgRand) *
         skill.mult * lvAtkMult * crystalMult * boostMult * breakMult * comboMult *
         (isWeak ? rCombat.weakMult : 1.0)
-      );
-      target.hp = Math.max(0, target.hp - rawDmg);
+      ));
+      target.hp = Math.max(0, Math.round(target.hp - rawDmg));
 
       // 呼叫 PixelVFXEngine 渲染對應像素特效＋點光源＋暗場演出，並彈出傷害數字
       const fxOpts = {
@@ -1016,19 +1204,19 @@ export async function runEnemyAction(enemy) {
       const isGuarding = Boolean(p.isGuarding);
       const isDefending = isGuarding || hasBuffDef;
       const mult = hasBuffDef ? rCombat.bossUltDefendMult : (isGuarding ? (2 / 3) : 1.0);
-      const defCrystalMult = calcCrystalMultiplier(enemy.crystal, p.crystalId);
-      const dmg = Math.max(1, Math.floor((rCombat.bossUltBaseDmgMin + Math.random() * rCombat.bossUltBaseDmgRand) * mult * defCrystalMult));
-      p.hp = Math.max(1, p.hp - dmg); // 保留至少 1 HP 方便體驗搶救與補血迴圈
+      const defCrystalMult = calcCrystalMultiplier(resolveUnitCrystalElements(enemy), resolveUnitCrystalElements(p, (p.id === 'p1' && !p.isAI) ? gameState.equipment : null));
+      const dmg = Math.max(1, Math.round((rCombat.bossUltBaseDmgMin + Math.random() * rCombat.bossUltBaseDmgRand) * mult * defCrystalMult));
+      p.hp = Math.max(1, Math.round(p.hp - dmg)); // 保留至少 1 HP 方便體驗搶救與補血迴圈
       hooks.spawnDamagePopup(p.mesh.position, `-${dmg}${isGuarding ? ' (🛡️防禦2/3)' : (hasBuffDef ? ' (減傷)' : '')}`, 'break-txt');
 
       if (p.hasPet && p.pet.hp > 0) {
         const petGuarding = Boolean(p.pet.isGuarding || p.pet.plannedAction?.skill?.type === 'guard');
-        const petCrystalMult = calcCrystalMultiplier(enemy.crystal, p.pet.crystal || p.crystalId);
-        const petDmg = Math.max(1, Math.floor(
+        const petCrystalMult = calcCrystalMultiplier(resolveUnitCrystalElements(enemy), resolveUnitCrystalElements(p.pet));
+        const petDmg = Math.max(1, Math.round(
           (rCombat.bossUltPetBaseDmgMin + Math.random() * rCombat.bossUltPetBaseDmgRand) *
           (petGuarding ? (2 / 3) : 1.0) * petCrystalMult
         ));
-        p.pet.hp = Math.max(1, p.pet.hp - petDmg);
+        p.pet.hp = Math.max(1, Math.round(p.pet.hp - petDmg));
         hooks.spawnDamagePopup(p.pet.mesh.position, `-${petDmg}${petGuarding ? ' (🛡️2/3)' : ''}`, '');
       }
     });
@@ -1056,13 +1244,13 @@ export async function runEnemyAction(enemy) {
   enemy.mesh.position.x += 1.35;
   if (enemy.animator) enemy.animator.playState('attack');
   await sleep(220);
-  const defCrystal = guarded ? (actualVictim.crystal || victimPlayer.crystalId) : actualVictim.crystalId;
+  const defCrystal = guarded ? resolveUnitCrystalElements(actualVictim) : resolveUnitCrystalElements(actualVictim, (actualVictim.id === 'p1' && !actualVictim.isAI) ? gameState.equipment : null);
   const enemyCrystalMult = calcCrystalMultiplier(enemy.crystal, defCrystal);
   const victimSt = ensureStatuses(actualVictim);
   const petrifyDefMult = victimSt.petrify > 0 ? rCombat.petrifyPhysDefMult : 1.0;
-  const rawEnemyDmg = Math.floor((rCombat.enemyBaseDmgMin + Math.random() * rCombat.enemyBaseDmgRand) * enemyCrystalMult * petrifyDefMult);
+  const rawEnemyDmg = Math.max(1, Math.round((rCombat.enemyBaseDmgMin + Math.random() * rCombat.enemyBaseDmgRand) * enemyCrystalMult * petrifyDefMult));
   const dmg = applyGuardDamageReduction(rawEnemyDmg, actualVictim);
-  actualVictim.hp = Math.max(0, actualVictim.hp - dmg);
+  actualVictim.hp = Math.max(0, Math.round(actualVictim.hp - dmg));
   const guardTag = actualVictim.isGuarding ? ' (🛡️防禦2/3)' : '';
   hooks.spawnDamagePopup(actualVictim.mesh.position, `-${dmg}${guardTag}${petrifyDefMult < 1 ? ' (石化減傷)' : ''}`, '');
 

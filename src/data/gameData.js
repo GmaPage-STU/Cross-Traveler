@@ -1,12 +1,16 @@
 // Pure JSON-serializable GAME_DATA & catalog aliases
 export const GAME_DATA = {
-  // 1. 10 點四屬性水晶與相剋規則 (地 -> 水 -> 火 -> 風 -> 地)
+  // 1. 屬性水晶與相剋規則 (地 -> 水 -> 火 -> 風 -> 地；預留光暗雙克：光 <-> 暗)
   crystals: {
+    elements: ['earth', 'water', 'fire', 'wind', 'light', 'dark'],
+    innateSelectableElements: ['earth', 'water', 'fire', 'wind'],
     counters: {
       earth: 'water',
       water: 'fire',
       fire: 'wind',
-      wind: 'earth'
+      wind: 'earth',
+      light: 'dark',
+      dark: 'light'
     },
     catalog: {
       fire10:       { id: 'fire10',       name: '純火水晶 (火10)',       short: '🔥10',       elem: { fire: 10 },           desc: '極致剋風屬性敵人，注意被水屬性反剋' },
@@ -33,9 +37,9 @@ export const GAME_DATA = {
 
   // 3. 戰鬥消耗品清單
   items: {
-    potion: { id: 'potion', name: '生命藥水', price: 50, icon: 'potion', desc: '恢復單體 600 HP（若隊友倒地，以 30% HP 復活）' },
-    bread:  { id: 'bread',  name: '旅人麵包', price: 60, icon: 'bread',  desc: '恢復單體 120 MP（長戰線補師／法師必備料理）' },
-    herb:   { id: 'herb',   name: '萬能淨化草', price: 40, icon: 'herb', desc: '解除劇毒／石化／混亂異常，並恢復 120 HP' }
+    potion: { id: 'potion', name: '生命藥水', price: 50, icon: 'potion', desc: '恢復單體 60 HP（若隊友倒地，以 30% HP 復活）' },
+    bread:  { id: 'bread',  name: '旅人麵包', price: 60, icon: 'bread',  desc: '恢復單體 12 MP（長戰線補師／法師必備料理）' },
+    herb:   { id: 'herb',   name: '萬能淨化草', price: 40, icon: 'herb', desc: '解除劇毒／石化／混亂異常，並恢復 12 HP' }
   },
 
   // 4. 異常狀態定義
@@ -91,163 +95,181 @@ export const GAME_DATA = {
     }
   ],
 
-  // 6. 雙區域 6 組戰鬥敵方編組
+  // 6. 雙區域 6 組戰鬥敵方編組（統一由五圍 baseStats + hpScale 換算 7 項衍生能力）
   formations: {
     patrol_cactus: [
-      { id: 'e2_a', spriteId: 'e2', templateKey: 'e2', name: '劇毒仙人掌怪 A', isBoss: false, hp: 2750, maxHp: 2750, shield: 5, maxShield: 5, broken: false, charging: false, agi: 110, scale: 1.55, pos: [-5.1, 0, -2.1], crystal: { earth: 8, water: 2 }, weaknesses: ['axe', 'fire', 'wind'], goldReward: 75, expReward: 55 },
-      { id: 'e2_b', spriteId: 'e2', templateKey: 'e2', name: '劇毒仙人掌怪 B', isBoss: false, hp: 2750, maxHp: 2750, shield: 5, maxShield: 5, broken: false, charging: false, agi: 106, scale: 1.55, pos: [-2.3, 0, -1.7], crystal: { earth: 8, water: 2 }, weaknesses: ['axe', 'fire', 'wind'], goldReward: 75, expReward: 55 },
-      { id: 'e3_a', spriteId: 'e3', templateKey: 'e3', name: '遺跡武裝骸骨', isBoss: false, hp: 3000, maxHp: 3000, shield: 6, maxShield: 6, broken: false, charging: false, agi: 104, scale: 1.65, pos: [-3.9, 0, 1.0], crystal: { water: 7, earth: 3 }, weaknesses: ['sword', 'earth', 'staff'], goldReward: 85, expReward: 65 }
+      { id: 'e2_a', spriteId: 'e2', templateKey: 'e2', raceId: 'cactus', lv: 1, baseStats: { vit: 22, str: 21, tgh: 18, spd: 28, mag: 8 }, hpScale: 2.66, name: '劇毒仙人掌怪 A', isBoss: false, hp: 275, maxHp: 275, shield: 5, maxShield: 5, broken: false, charging: false, agi: 11, scale: 1.55, pos: [-5.1, 0, -2.1], innateCrystal: { earth: 8, water: 2 }, crystal: { earth: 8, water: 2 }, weaknesses: ['axe', 'fire', 'wind'], goldReward: 75, expReward: 55 },
+      { id: 'e2_b', spriteId: 'e2', templateKey: 'e2', raceId: 'cactus', lv: 1, baseStats: { vit: 22, str: 21, tgh: 18, spd: 26, mag: 8 }, hpScale: 2.67, name: '劇毒仙人掌怪 B', isBoss: false, hp: 274, maxHp: 274, shield: 5, maxShield: 5, broken: false, charging: false, agi: 11, scale: 1.55, pos: [-2.3, 0, -1.7], innateCrystal: { earth: 8, water: 2 }, crystal: { earth: 8, water: 2 }, weaknesses: ['axe', 'fire', 'wind'], goldReward: 75, expReward: 55 },
+      { id: 'e3_a', spriteId: 'e3', templateKey: 'e3', raceId: 'skeleton', lv: 1, baseStats: { vit: 27, str: 22, tgh: 22, spd: 25, mag: 4 }, hpScale: 2.57, name: '遺跡武裝骸骨', isBoss: false, hp: 300, maxHp: 300, shield: 6, maxShield: 6, broken: false, charging: false, agi: 11, scale: 1.65, pos: [-3.9, 0, 1.0], innateCrystal: { water: 7, earth: 3 }, crystal: { water: 7, earth: 3 }, weaknesses: ['sword', 'earth', 'staff'], goldReward: 85, expReward: 65 }
     ],
     patrol_skeleton: [
-      { id: 'e3_a', spriteId: 'e3', templateKey: 'e3', name: '遺跡武裝骸骨 A', isBoss: false, hp: 2750, maxHp: 2750, shield: 6, maxShield: 6, broken: false, charging: false, agi: 108, scale: 1.65, pos: [-5.1, 0, -2.1], crystal: { water: 7, earth: 3 }, weaknesses: ['sword', 'earth', 'staff'], goldReward: 90, expReward: 68 },
-      { id: 'e3_b', spriteId: 'e3', templateKey: 'e3', name: '遺跡武裝骸骨 B', isBoss: false, hp: 2750, maxHp: 2750, shield: 6, maxShield: 6, broken: false, charging: false, agi: 104, scale: 1.65, pos: [-2.3, 0, -1.7], crystal: { water: 7, earth: 3 }, weaknesses: ['sword', 'earth', 'staff'], goldReward: 90, expReward: 68 },
-      { id: 'e2_a', spriteId: 'e2', templateKey: 'e2', name: '劇毒仙人掌怪', isBoss: false, hp: 2500, maxHp: 2500, shield: 5, maxShield: 5, broken: false, charging: false, agi: 110, scale: 1.55, pos: [-3.9, 0, 1.0], crystal: { earth: 8, water: 2 }, weaknesses: ['axe', 'fire', 'wind'], goldReward: 75, expReward: 55 }
+      { id: 'e3_a', spriteId: 'e3', templateKey: 'e3', raceId: 'skeleton', lv: 1, baseStats: { vit: 27, str: 22, tgh: 22, spd: 26, mag: 4 }, hpScale: 2.35, name: '遺跡武裝骸骨 A', isBoss: false, hp: 274, maxHp: 274, shield: 6, maxShield: 6, broken: false, charging: false, agi: 11, scale: 1.65, pos: [-5.1, 0, -2.1], innateCrystal: { water: 7, earth: 3 }, crystal: { water: 7, earth: 3 }, weaknesses: ['sword', 'earth', 'staff'], goldReward: 90, expReward: 68 },
+      { id: 'e3_b', spriteId: 'e3', templateKey: 'e3', raceId: 'skeleton', lv: 1, baseStats: { vit: 27, str: 22, tgh: 22, spd: 25, mag: 4 }, hpScale: 2.36, name: '遺跡武裝骸骨 B', isBoss: false, hp: 275, maxHp: 275, shield: 6, maxShield: 6, broken: false, charging: false, agi: 11, scale: 1.65, pos: [-2.3, 0, -1.7], innateCrystal: { water: 7, earth: 3 }, crystal: { water: 7, earth: 3 }, weaknesses: ['sword', 'earth', 'staff'], goldReward: 90, expReward: 68 },
+      { id: 'e2_a', spriteId: 'e2', templateKey: 'e2', raceId: 'cactus', lv: 1, baseStats: { vit: 22, str: 21, tgh: 18, spd: 28, mag: 8 }, hpScale: 2.42, name: '劇毒仙人掌怪', isBoss: false, hp: 250, maxHp: 250, shield: 5, maxShield: 5, broken: false, charging: false, agi: 11, scale: 1.55, pos: [-3.9, 0, 1.0], innateCrystal: { earth: 8, water: 2 }, crystal: { earth: 8, water: 2 }, weaknesses: ['axe', 'fire', 'wind'], goldReward: 75, expReward: 55 }
     ],
     boss_sand: [
-      { id: 'e1', spriteId: 'e1', templateKey: 'e1', name: '荒漠狂暴沙魔 (BOSS)', isBoss: true, hp: 16800, maxHp: 16800, shield: 12, maxShield: 12, broken: false, charging: false, agi: 102, scale: 2.45, pos: [-4.7, 0, -0.6], crystal: { fire: 7, earth: 3 }, weaknesses: ['sword', 'water', 'bow', 'axe'], goldReward: 260, expReward: 160 },
-      { id: 'e2', spriteId: 'e2', templateKey: 'e2', name: '劇毒仙人掌怪 A', isBoss: false, hp: 2300, maxHp: 2300, shield: 4, maxShield: 4, broken: false, charging: false, agi: 106, scale: 1.55, pos: [-1.5, 0, -2.4], crystal: { earth: 8, water: 2 }, weaknesses: ['axe', 'fire', 'wind'], goldReward: 75, expReward: 55 },
-      { id: 'e3', spriteId: 'e3', templateKey: 'e3', name: '遺跡武裝骸骨 B', isBoss: false, hp: 2500, maxHp: 2500, shield: 5, maxShield: 5, broken: false, charging: false, agi: 102, scale: 1.65, pos: [-1.9, 0, 0.9], crystal: { water: 7, earth: 3 }, weaknesses: ['sword', 'earth', 'staff'], goldReward: 85, expReward: 65 }
+      { id: 'e1', spriteId: 'e1', templateKey: 'e1', raceId: 'sand_boss', lv: 1, baseStats: { vit: 38, str: 34, tgh: 30, spd: 20, mag: 18 }, hpScale: 10.88, name: '荒漠狂暴沙魔 (BOSS)', isBoss: true, hp: 1680, maxHp: 1680, shield: 12, maxShield: 12, broken: false, charging: false, agi: 10, scale: 2.45, pos: [-4.7, 0, -0.6], innateCrystal: { fire: 7, earth: 3 }, crystal: { fire: 7, earth: 3 }, weaknesses: ['sword', 'water', 'bow', 'axe'], goldReward: 260, expReward: 160 },
+      { id: 'e2', spriteId: 'e2', templateKey: 'e2', raceId: 'cactus', lv: 1, baseStats: { vit: 22, str: 21, tgh: 18, spd: 26, mag: 8 }, hpScale: 2.24, name: '劇毒仙人掌怪 A', isBoss: false, hp: 230, maxHp: 230, shield: 4, maxShield: 4, broken: false, charging: false, agi: 11, scale: 1.55, pos: [-1.5, 0, -2.4], innateCrystal: { earth: 8, water: 2 }, crystal: { earth: 8, water: 2 }, weaknesses: ['axe', 'fire', 'wind'], goldReward: 75, expReward: 55 },
+      { id: 'e3', spriteId: 'e3', templateKey: 'e3', raceId: 'skeleton', lv: 1, baseStats: { vit: 27, str: 22, tgh: 22, spd: 24, mag: 4 }, hpScale: 2.15, name: '遺跡武裝骸骨 B', isBoss: false, hp: 250, maxHp: 250, shield: 5, maxShield: 5, broken: false, charging: false, agi: 10, scale: 1.65, pos: [-1.9, 0, 0.9], innateCrystal: { water: 7, earth: 3 }, crystal: { water: 7, earth: 3 }, weaknesses: ['sword', 'earth', 'staff'], goldReward: 85, expReward: 65 }
     ],
     patrol_wraith: [
-      { id: 'e4_a', spriteId: 'e4', templateKey: 'e4', name: '暗影幽靈 A', isBoss: false, hp: 2850, maxHp: 2850, shield: 5, maxShield: 5, broken: false, charging: false, agi: 112, scale: 1.58, pos: [-5.1, 0, -2.1], crystal: { wind: 6, water: 4 }, weaknesses: ['fire', 'bow', 'sword'], goldReward: 105, expReward: 85 },
-      { id: 'e4_b', spriteId: 'e4', templateKey: 'e4', name: '暗影幽靈 B', isBoss: false, hp: 2850, maxHp: 2850, shield: 5, maxShield: 5, broken: false, charging: false, agi: 108, scale: 1.58, pos: [-2.3, 0, -1.7], crystal: { wind: 6, water: 4 }, weaknesses: ['fire', 'bow', 'sword'], goldReward: 105, expReward: 85 },
-      { id: 'e5_a', spriteId: 'e5', templateKey: 'e5', name: '古代石魔像', isBoss: false, hp: 3450, maxHp: 3450, shield: 6, maxShield: 6, broken: false, charging: false, agi: 78, scale: 1.88, pos: [-3.9, 0, 1.0], crystal: { earth: 9, fire: 1 }, weaknesses: ['axe', 'water', 'wind'], goldReward: 125, expReward: 95 }
+      { id: 'e4_a', spriteId: 'e4', templateKey: 'e4', raceId: 'wraith', lv: 1, baseStats: { vit: 20, str: 22, tgh: 16, spd: 28, mag: 20 }, hpScale: 2.85, name: '暗影幽靈 A', isBoss: false, hp: 285, maxHp: 285, shield: 5, maxShield: 5, broken: false, charging: false, agi: 11, scale: 1.58, pos: [-5.1, 0, -2.1], innateCrystal: { wind: 6, water: 4 }, crystal: { wind: 6, water: 4 }, weaknesses: ['fire', 'bow', 'sword'], goldReward: 105, expReward: 85 },
+      { id: 'e4_b', spriteId: 'e4', templateKey: 'e4', raceId: 'wraith', lv: 1, baseStats: { vit: 20, str: 22, tgh: 16, spd: 26, mag: 20 }, hpScale: 2.86, name: '暗影幽靈 B', isBoss: false, hp: 285, maxHp: 285, shield: 5, maxShield: 5, broken: false, charging: false, agi: 11, scale: 1.58, pos: [-2.3, 0, -1.7], innateCrystal: { wind: 6, water: 4 }, crystal: { wind: 6, water: 4 }, weaknesses: ['fire', 'bow', 'sword'], goldReward: 105, expReward: 85 },
+      { id: 'e5_a', spriteId: 'e5', templateKey: 'e5', raceId: 'golem', lv: 1, baseStats: { vit: 34, str: 28, tgh: 30, spd: 12, mag: 4 }, hpScale: 2.50, name: '古代石魔像', isBoss: false, hp: 345, maxHp: 345, shield: 6, maxShield: 6, broken: false, charging: false, agi: 8, scale: 1.88, pos: [-3.9, 0, 1.0], innateCrystal: { earth: 9, fire: 1 }, crystal: { earth: 9, fire: 1 }, weaknesses: ['axe', 'water', 'wind'], goldReward: 125, expReward: 95 }
     ],
     patrol_golem: [
-      { id: 'e5_a', spriteId: 'e5', templateKey: 'e5', name: '古代石魔像 A', isBoss: false, hp: 3600, maxHp: 3600, shield: 6, maxShield: 6, broken: false, charging: false, agi: 80, scale: 1.88, pos: [-5.1, 0, -2.1], crystal: { earth: 9, fire: 1 }, weaknesses: ['axe', 'water', 'wind'], goldReward: 125, expReward: 95 },
-      { id: 'e5_b', spriteId: 'e5', templateKey: 'e5', name: '古代石魔像 B', isBoss: false, hp: 3600, maxHp: 3600, shield: 6, maxShield: 6, broken: false, charging: false, agi: 76, scale: 1.88, pos: [-2.3, 0, -1.7], crystal: { earth: 9, fire: 1 }, weaknesses: ['axe', 'water', 'wind'], goldReward: 125, expReward: 95 },
-      { id: 'e4_a', spriteId: 'e4', templateKey: 'e4', name: '暗影幽靈', isBoss: false, hp: 2900, maxHp: 2900, shield: 5, maxShield: 5, broken: false, charging: false, agi: 112, scale: 1.58, pos: [-3.9, 0, 1.0], crystal: { wind: 6, water: 4 }, weaknesses: ['fire', 'bow', 'sword'], goldReward: 105, expReward: 85 }
+      { id: 'e5_a', spriteId: 'e5', templateKey: 'e5', raceId: 'golem', lv: 1, baseStats: { vit: 34, str: 28, tgh: 30, spd: 13, mag: 4 }, hpScale: 2.60, name: '古代石魔像 A', isBoss: false, hp: 359, maxHp: 359, shield: 6, maxShield: 6, broken: false, charging: false, agi: 8, scale: 1.88, pos: [-5.1, 0, -2.1], innateCrystal: { earth: 9, fire: 1 }, crystal: { earth: 9, fire: 1 }, weaknesses: ['axe', 'water', 'wind'], goldReward: 125, expReward: 95 },
+      { id: 'e5_b', spriteId: 'e5', templateKey: 'e5', raceId: 'golem', lv: 1, baseStats: { vit: 34, str: 28, tgh: 30, spd: 11, mag: 4 }, hpScale: 2.61, name: '古代石魔像 B', isBoss: false, hp: 360, maxHp: 360, shield: 6, maxShield: 6, broken: false, charging: false, agi: 8, scale: 1.88, pos: [-2.3, 0, -1.7], innateCrystal: { earth: 9, fire: 1 }, crystal: { earth: 9, fire: 1 }, weaknesses: ['axe', 'water', 'wind'], goldReward: 125, expReward: 95 },
+      { id: 'e4_a', spriteId: 'e4', templateKey: 'e4', raceId: 'wraith', lv: 1, baseStats: { vit: 20, str: 22, tgh: 16, spd: 28, mag: 20 }, hpScale: 2.90, name: '暗影幽靈', isBoss: false, hp: 290, maxHp: 290, shield: 5, maxShield: 5, broken: false, charging: false, agi: 11, scale: 1.58, pos: [-3.9, 0, 1.0], innateCrystal: { wind: 6, water: 4 }, crystal: { wind: 6, water: 4 }, weaknesses: ['fire', 'bow', 'sword'], goldReward: 105, expReward: 85 }
     ],
     boss_pharaoh: [
-      { id: 'e6', spriteId: 'e6', templateKey: 'e6', name: '遺跡暗黑法老 (BOSS)', isBoss: true, hp: 10600, maxHp: 10600, shield: 10, maxShield: 10, broken: false, charging: false, agi: 110, scale: 2.55, pos: [-4.7, 0, -0.6], crystal: { water: 5, wind: 5 }, weaknesses: ['sword', 'earth', 'fire', 'bow'], goldReward: 380, expReward: 240 },
-      { id: 'e4', spriteId: 'e4', templateKey: 'e4', name: '法老侍從・暗影幽靈', isBoss: false, hp: 2000, maxHp: 2000, shield: 5, maxShield: 5, broken: false, charging: false, agi: 112, scale: 1.6, pos: [-1.5, 0, -2.4], crystal: { wind: 6, water: 4 }, weaknesses: ['fire', 'bow', 'sword'], goldReward: 105, expReward: 85 },
-      { id: 'e5', spriteId: 'e5', templateKey: 'e5', name: '法老護衛・古代石魔像', isBoss: false, hp: 2400, maxHp: 2400, shield: 6, maxShield: 6, broken: false, charging: false, agi: 80, scale: 1.88, pos: [-1.9, 0, 0.9], crystal: { earth: 9, fire: 1 }, weaknesses: ['axe', 'water', 'wind'], goldReward: 125, expReward: 95 }
+      { id: 'e6', spriteId: 'e6', templateKey: 'e6', raceId: 'pharaoh', lv: 1, baseStats: { vit: 34, str: 24, tgh: 26, spd: 23, mag: 36 }, hpScale: 7.43, name: '遺跡暗黑法老 (BOSS)', isBoss: true, hp: 1060, maxHp: 1060, shield: 10, maxShield: 10, broken: false, charging: false, agi: 11, scale: 2.55, pos: [-4.7, 0, -0.6], innateCrystal: { water: 5, wind: 5 }, crystal: { water: 5, wind: 5 }, weaknesses: ['sword', 'earth', 'fire', 'bow'], goldReward: 380, expReward: 240 },
+      { id: 'e4', spriteId: 'e4', templateKey: 'e4', raceId: 'wraith', lv: 1, baseStats: { vit: 20, str: 22, tgh: 16, spd: 28, mag: 20 }, hpScale: 2.00, name: '法老侍從・暗影幽靈', isBoss: false, hp: 200, maxHp: 200, shield: 5, maxShield: 5, broken: false, charging: false, agi: 11, scale: 1.6, pos: [-1.5, 0, -2.4], innateCrystal: { wind: 6, water: 4 }, crystal: { wind: 6, water: 4 }, weaknesses: ['fire', 'bow', 'sword'], goldReward: 105, expReward: 85 },
+      { id: 'e5', spriteId: 'e5', templateKey: 'e5', raceId: 'golem', lv: 1, baseStats: { vit: 34, str: 28, tgh: 30, spd: 13, mag: 4 }, hpScale: 1.74, name: '法老護衛・古代石魔像', isBoss: false, hp: 240, maxHp: 240, shield: 6, maxShield: 6, broken: false, charging: false, agi: 8, scale: 1.88, pos: [-1.9, 0, 0.9], innateCrystal: { earth: 9, fire: 1 }, crystal: { earth: 9, fire: 1 }, weaknesses: ['axe', 'water', 'wind'], goldReward: 125, expReward: 95 }
     ]
   },
 
-  // 7. 封印收服後的魔物寵物模板
+  // 7. 封印收服後的魔物寵物模板（統一由五圍 baseStats + 種族成長率換算衍生能力）
   capturedPets: {
     e2: {
-      id: 'cap_e2', sourceUnitId: 'e2', mirrorForParty: true, name: '劇毒仙人掌怪',
-      crystal: { earth: 8, water: 2 }, lv: 1, exp: 0, nextExp: 100, atkMult: 1.0, loyalty: 72, releaseGold: 65,
-      hp: 960, maxHp: 960, mp: 120, maxMp: 120, agi: 94,
+      id: 'cap_e2', sourceUnitId: 'e2', raceId: 'cactus', mirrorForParty: true, name: '劇毒仙人掌怪',
+      baseStats: { vit: 20, str: 21, tgh: 18, spd: 21, mag: 7 },
+      innateCrystal: { earth: 8, water: 2 }, crystal: { earth: 8, water: 2 }, lv: 1, exp: 0, nextExp: 100, atkMult: 0.99, loyalty: 72, releaseGold: 65,
+      hp: 97, maxHp: 97, mp: 12, maxMp: 12, agi: 9,
       skills: [
         { id: 'ps_needle', name: '毒針連射', mp: 0, type: 'bow', hits: 2, mult: 0.72, vfx: 'multishot', desc: '2 段弓系毒針，擅長破盾' },
-        { id: 'ps_thorn', name: '大地刺擊', mp: 14, type: 'earth', hits: 1, mult: 1.28, vfx: 'qiankun', desc: '地屬性重擊，可觸發人寵合擊' }
+        { id: 'ps_thorn', name: '大地刺擊', mp: 1, type: 'earth', hits: 1, mult: 1.28, vfx: 'qiankun', desc: '地屬性重擊，可觸發人寵合擊' }
       ]
     },
     e3: {
-      id: 'cap_e3', sourceUnitId: 'e3', mirrorForParty: true, name: '遺跡武裝骸骨',
-      crystal: { water: 7, earth: 3 }, lv: 1, exp: 0, nextExp: 100, atkMult: 1.0, loyalty: 72, releaseGold: 75,
-      hp: 1120, maxHp: 1120, mp: 100, maxMp: 100, agi: 90,
+      id: 'cap_e3', sourceUnitId: 'e3', raceId: 'skeleton', mirrorForParty: true, name: '遺跡武裝骸骨',
+      baseStats: { vit: 26, str: 20, tgh: 22, spd: 19, mag: 2 },
+      innateCrystal: { water: 7, earth: 3 }, crystal: { water: 7, earth: 3 }, lv: 1, exp: 0, nextExp: 100, atkMult: 1.0, loyalty: 72, releaseGold: 75,
+      hp: 112, maxHp: 112, mp: 10, maxMp: 10, agi: 9,
       skills: [
         { id: 'ps_spear', name: '骨槍突刺', mp: 0, type: 'sword', hits: 2, mult: 0.75, vfx: 'slash_combo', desc: '2 段劍槍突刺，可觸發人寵合擊' },
         { id: 'ps_bguard', name: '骨盾護衛', mp: 0, type: 'guard', hits: 0, mult: 0, desc: '舉起骨盾強化前排防禦減傷' }
       ]
     },
     e4: {
-      id: 'cap_e4', sourceUnitId: 'e4', mirrorForParty: true, name: '暗影幽靈',
-      crystal: { wind: 6, water: 4 }, lv: 2, exp: 0, nextExp: 145, atkMult: 1.1, loyalty: 70, releaseGold: 90,
-      hp: 980, maxHp: 980, mp: 170, maxMp: 170, agi: 116,
+      id: 'cap_e4', sourceUnitId: 'e4', raceId: 'wraith', mirrorForParty: true, name: '暗影幽靈',
+      baseStats: { vit: 17, str: 22, tgh: 14, spd: 26, mag: 11 },
+      innateCrystal: { wind: 6, water: 4 }, crystal: { wind: 6, water: 4 }, lv: 2, exp: 0, nextExp: 145, atkMult: 1.1, loyalty: 70, releaseGold: 90,
+      hp: 99, maxHp: 99, mp: 17, maxMp: 17, agi: 12,
       skills: [
-        { id: 'ps_wraith_wind', name: '幽冥風刃', mp: 12, type: 'wind', hits: 2, mult: 0.8, vfx: 'wind_blade', desc: '2 段風屬性高速斬擊' },
-        { id: 'ps_wraith_ice', name: '寒霜鬼火', mp: 16, type: 'water', hits: 1, mult: 1.35, vfx: 'frost', desc: '水屬性靈火直擊弱點' }
+        { id: 'ps_wraith_wind', name: '幽冥風刃', mp: 1, type: 'wind', hits: 2, mult: 0.8, vfx: 'wind_blade', desc: '2 段風屬性高速斬擊' },
+        { id: 'ps_wraith_ice', name: '寒霜鬼火', mp: 2, type: 'water', hits: 1, mult: 1.35, vfx: 'frost', desc: '水屬性靈火直擊弱點' }
       ]
     },
     e5: {
-      id: 'cap_e5', sourceUnitId: 'e5', mirrorForParty: true, name: '古代石魔像',
-      crystal: { earth: 9, fire: 1 }, lv: 2, exp: 0, nextExp: 145, atkMult: 1.12, loyalty: 70, releaseGold: 105,
-      hp: 1380, maxHp: 1380, mp: 110, maxMp: 110, agi: 82,
+      id: 'cap_e5', sourceUnitId: 'e5', raceId: 'golem', mirrorForParty: true, name: '古代石魔像',
+      baseStats: { vit: 31, str: 21, tgh: 26, spd: 13, mag: 1 },
+      innateCrystal: { earth: 9, fire: 1 }, crystal: { earth: 9, fire: 1 }, lv: 2, exp: 0, nextExp: 145, atkMult: 1.16, loyalty: 70, releaseGold: 105,
+      hp: 139, maxHp: 139, mp: 11, maxMp: 11, agi: 8,
       skills: [
-        { id: 'ps_golem_fist', name: '巨岩重拳', mp: 14, type: 'axe', hits: 1, mult: 1.48, vfx: 'qiankun', desc: '重裝斧系爆擊，威力驚人' },
+        { id: 'ps_golem_fist', name: '巨岩重拳', mp: 1, type: 'axe', hits: 1, mult: 1.48, vfx: 'qiankun', desc: '重裝斧系爆擊，威力驚人' },
         { id: 'ps_golem_wall', name: '古代岩壁', mp: 0, type: 'guard', hits: 0, mult: 0, desc: '進入絕對防禦姿態替主人扛傷' }
       ]
     }
   },
 
-  // 8. 4 人主角與初始寵物小隊設定 (P1 玩家主控 ＋ P2~P4 固定編制 AI 隊友)
+  // 8. 4 人主角與初始寵物小隊設定 (P1 玩家主控 ＋ P2~P4 固定編制 AI 隊友；統一由五圍 baseStats 換算衍生能力)
   party: [
     {
-      id: 'p1', name: '辛 (紅髮劍士)', isAI: false, memberType: 'human', inParty: true, aiTag: '主控', aiStyle: 'player',
-      crystalId: 'water5fire5', lv: 1, exp: 0, nextExp: 100, atkMult: 1.0,
-      hp: 1200, maxHp: 1200, mp: 180, maxMp: 180, agi: 112, bp: 1, hasPet: true,
+      id: 'p1', name: '辛', jobId: 'traveler', gender: 'male', isAI: false, memberType: 'human', inParty: true, aiTag: '主控', aiStyle: 'player',
+      creationAlloc: { vit: 6, str: 6, tgh: 6, spd: 6, mag: 6 },
+      appearance: { gender: 'male', hairStyle: 'spiky', hairColor: '#e06938', outfitColor: '#39748a', skinColor: '#ffdbb8' },
+      baseStats: { vit: 28, str: 20, tgh: 20, spd: 27, mag: 14 },
+      crystalId: 'water5fire5', innateCrystal: { water: 5, fire: 5 }, lv: 1, exp: 0, nextExp: 100, atkMult: 1.03,
+      hp: 119, maxHp: 119, mp: 18, maxMp: 18, agi: 11, bp: 1, hasPet: true,
       statPoints: 0, allocatedStats: { vit: 0, str: 0, int: 0, agi: 0 },
       skills: [
         { id: 's_atk', name: '連擊・破', mp: 0, type: 'sword', hits: 2, mult: 0.74, vfx: 'slash_combo', desc: '2 段劍擊，Boost 會增加連擊段數' },
-        { id: 's_flame', name: '陽炎火斬', mp: 24, type: 'fire', hits: 1, mult: 1.48, vfx: 'flame_slash', desc: '火屬性強力斬擊，剋制仙人掌與幽靈' },
-        { id: 's_earth', name: '裂地重擊', mp: 28, type: 'earth', hits: 1, mult: 1.54, vfx: 'qiankun', desc: '地屬性重斬，剋制骸骨與法老' },
+        { id: 's_flame', name: '陽炎火斬', mp: 2, type: 'fire', hits: 1, mult: 1.48, vfx: 'flame_slash', desc: '火屬性強力斬擊，剋制仙人掌與幽靈' },
+        { id: 's_earth', name: '裂地重擊', mp: 3, type: 'earth', hits: 1, mult: 1.54, vfx: 'qiankun', desc: '地屬性重斬，剋制骸骨與法老' },
         { id: 's_guard', name: '聖盾防禦', mp: 0, type: 'buff', hits: 0, mult: 0, desc: '防禦架勢，大幅減輕 BOSS 蓄力大招傷害' }
       ],
       pet: {
-        id: 'pet1', name: '水龍蜥', crystal: { water: 8, earth: 2 },
-        lv: 1, exp: 0, nextExp: 100, atkMult: 1.0, loyalty: 100, releaseGold: 0,
-        hp: 1050, maxHp: 1050, mp: 110, maxMp: 110, agi: 96,
+        id: 'pet1', name: '水龍蜥', raceId: 'lizard',
+        baseStats: { vit: 24, str: 20, tgh: 20, spd: 21, mag: 4 },
+        innateCrystal: { water: 8, earth: 2 }, crystal: { water: 8, earth: 2 },
+        lv: 1, exp: 0, nextExp: 100, atkMult: 0.99, loyalty: 100, releaseGold: 0,
+        hp: 107, maxHp: 107, mp: 11, maxMp: 11, agi: 9,
         skills: [
-          { id: 'ps_guard', name: '護衛擋刀', mp: 0, type: 'guard', hits: 0, mult: 0, desc: '強化前排防禦，替隊長分攤大招傷害' },
-          { id: 'ps_water', name: '寒冰吐息', mp: 18, type: 'water', hits: 1, mult: 1.28, vfx: 'frost', desc: '水屬性吐息，可與隊長觸發合擊削盾' }
+          { id: 'ps_guard', name: '護衛擋刀', mp: 0, type: 'guard', hits: 0, mult: 0, desc: '強化前排防禦，替玩家分攤大招傷害' },
+          { id: 'ps_water', name: '寒冰吐息', mp: 2, type: 'water', hits: 1, mult: 1.28, vfx: 'frost', desc: '水屬性吐息，可與玩家觸發合擊削盾' }
         ]
       }
     },
     {
-      id: 'p2', name: '烏嚕 (戰斧少女)', isAI: true, memberType: 'ai', inParty: true, aiType: 'berserker', aiTag: '熱血狂戰', aiStyle: 'berserk',
+      id: 'p2', name: '烏嚕 (戰斧)', jobId: 'axeman', isAI: true, memberType: 'ai', inParty: true, aiType: 'axeman', aiTag: '戰斧猛攻', aiStyle: 'axeman',
+      baseStats: { vit: 33, str: 20, tgh: 22, spd: 24, mag: 7 },
       limitBreak: { stage: 1, maxStage: 5, bonusText: '斧擊爆發 +6%' },
       affinity: { lv: 2, exp: 45, nextExp: 100, maxLv: 10, title: '熱血戰友' },
-      crystalId: 'fire5wind5', lv: 1, exp: 0, nextExp: 100, atkMult: 1.0,
-      hp: 1320, maxHp: 1320, mp: 140, maxMp: 140, agi: 104, bp: 1, hasPet: false,
+      crystalId: 'fire5wind5', innateCrystal: { fire: 5, wind: 5 }, lv: 1, exp: 0, nextExp: 100, atkMult: 1.05,
+      hp: 131, maxHp: 131, mp: 14, maxMp: 14, agi: 10, bp: 1, hasPet: false,
       skills: [
-        { id: 's_qiankun', name: '乾坤一擲', mp: 26, type: 'axe', hits: 1, mult: 1.78, vfx: 'qiankun', desc: '招牌重斧爆發，專打破防目標' },
-        { id: 's_earth', name: '大地重斧', mp: 20, type: 'earth', hits: 1, mult: 1.38, vfx: 'qiankun', desc: '附帶地屬性的裂地斬擊' },
+        { id: 's_qiankun', name: '乾坤一擲', mp: 3, type: 'axe', hits: 1, mult: 1.78, vfx: 'qiankun', desc: '招牌重斧爆發，專打破防目標' },
+        { id: 's_earth', name: '大地重斧', mp: 2, type: 'earth', hits: 1, mult: 1.38, vfx: 'qiankun', desc: '附帶地屬性的裂地斬擊' },
         { id: 's_atk', name: '狂戰雙斧', mp: 0, type: 'axe', hits: 2, mult: 0.72, vfx: 'slash_combo', desc: '0 MP 雙段斧擊削盾' }
       ],
       pet: {
-        id: 'pet2', name: '殺人螳螂', crystal: { wind: 7, earth: 3 },
+        id: 'pet2', name: '殺人螳螂', raceId: 'mantis',
+        baseStats: { vit: 17, str: 21, tgh: 14, spd: 31, mag: 2 },
+        innateCrystal: { wind: 7, earth: 3 }, crystal: { wind: 7, earth: 3 },
         lv: 1, exp: 0, nextExp: 100, atkMult: 1.0, loyalty: 100, releaseGold: 0,
-        hp: 860, maxHp: 860, mp: 90, maxMp: 90, agi: 118,
+        hp: 88, maxHp: 88, mp: 9, maxMp: 9, agi: 12,
         skills: [
           { id: 'ps_scythe', name: '鐮刀連斬', mp: 0, type: 'axe', hits: 2, mult: 0.7, vfx: 'slash_combo', desc: '雙段斧系斬擊' },
-          { id: 'ps_wind', name: '疾風切割', mp: 14, type: 'wind', hits: 1, mult: 1.22, vfx: 'wind_blade', desc: '風屬性切擊' }
+          { id: 'ps_wind', name: '疾風切割', mp: 1, type: 'wind', hits: 1, mult: 1.22, vfx: 'wind_blade', desc: '風屬性切擊' }
         ]
       }
     },
     {
-      id: 'p3', name: '托布 (金髮魔術師)', isAI: true, memberType: 'ai', inParty: true, aiType: 'tactician', aiTag: '弱點精算', aiStyle: 'tactical',
+      id: 'p3', name: '托布 (魔法師)', jobId: 'mage', isAI: true, memberType: 'ai', inParty: true, aiType: 'mage', aiTag: '魔導解析', aiStyle: 'mage',
+      baseStats: { vit: 20, str: 10, tgh: 15, spd: 21, mag: 35 },
       limitBreak: { stage: 0, maxStage: 5, bonusText: '元素魔傷 +5%' },
       affinity: { lv: 1, exp: 60, nextExp: 100, maxLv: 10, title: '默契夥伴' },
-      crystalId: 'earth5water5', lv: 1, exp: 0, nextExp: 100, atkMult: 1.0,
-      hp: 960, maxHp: 960, mp: 290, maxMp: 290, agi: 98, bp: 1, hasPet: true,
+      crystalId: 'earth5water5', innateCrystal: { earth: 5, water: 5 }, lv: 1, exp: 0, nextExp: 100, atkMult: 1.04,
+      hp: 96, maxHp: 96, mp: 29, maxMp: 29, agi: 10, bp: 1, hasPet: true,
       skills: [
-        { id: 's_meteor', name: '超強隕石魔法', mp: 36, type: 'earth', aoe: true, hits: 1, mult: 1.32, vfx: 'meteor', desc: '全體地屬性隕石轟炸' },
-        { id: 's_frost', name: '超強冰凍魔法', mp: 32, type: 'water', aoe: true, hits: 1, mult: 1.28, vfx: 'frost', desc: '全體水屬性冰柱突刺' },
-        { id: 's_wind', name: '強風真空刃', mp: 24, type: 'wind', hits: 2, mult: 0.86, vfx: 'wind_blade', desc: '單體 2 段風刃精準削盾' },
+        { id: 's_meteor', name: '超強隕石魔法', mp: 4, type: 'earth', aoe: true, hits: 1, mult: 1.32, vfx: 'meteor', desc: '全體地屬性隕石轟炸' },
+        { id: 's_frost', name: '超強冰凍魔法', mp: 3, type: 'water', aoe: true, hits: 1, mult: 1.28, vfx: 'frost', desc: '全體水屬性冰柱突刺' },
+        { id: 's_wind', name: '強風真空刃', mp: 2, type: 'wind', hits: 2, mult: 0.86, vfx: 'wind_blade', desc: '單體 2 段風刃精準削盾' },
         { id: 's_staff', name: '魔杖敲擊', mp: 0, type: 'staff', hits: 1, mult: 0.85, vfx: 'slash_combo', desc: '0 MP 杖系物理敲擊' }
       ],
       pet: {
-        id: 'pet3', name: '綠翼使魔', crystal: { wind: 6, water: 4 },
-        lv: 1, exp: 0, nextExp: 100, atkMult: 1.0, loyalty: 100, releaseGold: 0,
-        hp: 780, maxHp: 780, mp: 160, maxMp: 160, agi: 106,
+        id: 'pet3', name: '綠翼使魔', raceId: 'imp',
+        baseStats: { vit: 14, str: 19, tgh: 12, spd: 26, mag: 15 },
+        innateCrystal: { wind: 6, water: 4 }, crystal: { wind: 6, water: 4 },
+        lv: 1, exp: 0, nextExp: 100, atkMult: 0.91, loyalty: 100, releaseGold: 0,
+        hp: 81, maxHp: 81, mp: 16, maxMp: 16, agi: 10,
         skills: [
           { id: 'ps_sonic', name: '風之音波', mp: 0, type: 'wind', hits: 1, mult: 0.96, vfx: 'wind_blade', desc: '風屬性聲波攻擊' },
-          { id: 'ps_ice', name: '冰箭協擊', mp: 12, type: 'water', hits: 1, mult: 1.22, vfx: 'frost', desc: '水屬性冰箭協同合擊' }
+          { id: 'ps_ice', name: '冰箭協擊', mp: 1, type: 'water', hits: 1, mult: 1.22, vfx: 'frost', desc: '水屬性冰箭協同合擊' }
         ]
       }
     },
     {
-      id: 'p4', name: '蘭斯 (精靈弓手)', isAI: true, memberType: 'ai', inParty: true, aiType: 'guardian', aiTag: '守護支援', aiStyle: 'support',
+      id: 'p4', name: '蘭斯 (弓箭手)', jobId: 'archer', isAI: true, memberType: 'ai', inParty: true, aiType: 'archer', aiTag: '弓箭援護', aiStyle: 'archer',
+      baseStats: { vit: 22, str: 19, tgh: 15, spd: 32, mag: 25 },
       limitBreak: { stage: 1, maxStage: 5, bonusText: '全隊速度 +4%' },
       affinity: { lv: 2, exp: 20, nextExp: 100, maxLv: 10, title: '信賴守護' },
-      crystalId: 'wind5earth5', lv: 1, exp: 0, nextExp: 100, atkMult: 1.0,
-      hp: 1060, maxHp: 1060, mp: 240, maxMp: 240, agi: 124, bp: 1, hasPet: true,
+      crystalId: 'wind5earth5', innateCrystal: { wind: 5, earth: 5 }, lv: 1, exp: 0, nextExp: 100, atkMult: 0.98,
+      hp: 105, maxHp: 105, mp: 24, maxMp: 24, agi: 12, bp: 1, hasPet: true,
       skills: [
-        { id: 's_multishot', name: '亂射', mp: 28, type: 'bow', aoe: true, hits: 2, mult: 0.72, vfx: 'multishot', desc: '全體 2 段箭雨掃射削盾' },
-        { id: 's_heal', name: '超強補血魔法', mp: 34, type: 'heal', aoe: true, hits: 1, mult: 1.0, vfx: 'heal', desc: '全隊人寵大幅恢復 HP' },
+        { id: 's_multishot', name: '亂射', mp: 3, type: 'bow', aoe: true, hits: 2, mult: 0.72, vfx: 'multishot', desc: '全體 2 段箭雨掃射削盾' },
+        { id: 's_heal', name: '超強補血魔法', mp: 3, type: 'heal', aoe: true, hits: 1, mult: 1.0, vfx: 'heal', desc: '全隊人寵大幅恢復 HP' },
         { id: 's_bow', name: '精準狙擊', mp: 0, type: 'bow', hits: 1, mult: 1.05, vfx: 'multishot', desc: '0 MP 弓系單體狙擊' }
       ],
       pet: {
-        id: 'pet4', name: '赤目石像鬼', crystal: { fire: 6, earth: 4 },
+        id: 'pet4', name: '赤目石像鬼', raceId: 'gargoyle',
+        baseStats: { vit: 25, str: 20, tgh: 25, spd: 19, mag: 5 },
+        innateCrystal: { fire: 6, earth: 4 }, crystal: { fire: 6, earth: 4 },
         lv: 1, exp: 0, nextExp: 100, atkMult: 1.0, loyalty: 100, releaseGold: 0,
-        hp: 1120, maxHp: 1120, mp: 120, maxMp: 120, agi: 92,
+        hp: 112, maxHp: 112, mp: 12, maxMp: 12, agi: 9,
         skills: [
-          { id: 'ps_fire', name: '赤炎吐息', mp: 14, type: 'fire', hits: 1, mult: 1.2, vfx: 'flame_slash', desc: '火屬性吐息攻擊' },
+          { id: 'ps_fire', name: '赤炎吐息', mp: 1, type: 'fire', hits: 1, mult: 1.2, vfx: 'flame_slash', desc: '火屬性吐息攻擊' },
           { id: 'ps_stoneguard', name: '石翼守護', mp: 0, type: 'guard', hits: 0, mult: 0, desc: '展開石翼替主人擋下致命攻擊' }
         ]
       }
@@ -360,32 +382,32 @@ export const GAME_DATA = {
       nonoThreshold: 85,
       nonoTriggerChance: 0.20,
       nonoDamageMult: 1.35,
-      nonoBaseDmgMin: 270,
-      nonoBaseDmgRand: 65
+      nonoBaseDmgMin: 27,
+      nonoBaseDmgRand: 6.5
     },
     combat: {
-      baseDmgMin: 155,
-      baseDmgRand: 40,
+      baseDmgMin: 15.5,
+      baseDmgRand: 4,
       weakMult: 1.35,
       breakMult: 2.0,
       boostStepMult: 0.55,
       comboMult: 1.35,
-      healBase: 205,
+      healBase: 20.5,
       healBoostStep: 0.45,
       healPetRatio: 0.8,
       petGuardChance: 0.20,
       petrifyPhysDefMult: 0.5,
       poisonMaxHpRatio: 0.10,
       confuseSelfActChance: 0.72,
-      confuseBaseDmgMin: 145,
-      confuseBaseDmgRand: 55,
-      enemyBaseDmgMin: 510,
-      enemyBaseDmgRand: 125,
-      bossUltBaseDmgMin: 420,
-      bossUltBaseDmgRand: 90,
+      confuseBaseDmgMin: 14.5,
+      confuseBaseDmgRand: 5.5,
+      enemyBaseDmgMin: 51,
+      enemyBaseDmgRand: 12.5,
+      bossUltBaseDmgMin: 42,
+      bossUltBaseDmgRand: 9,
       bossUltDefendMult: 0.55,
-      bossUltPetBaseDmgMin: 330,
-      bossUltPetBaseDmgRand: 75,
+      bossUltPetBaseDmgMin: 33,
+      bossUltPetBaseDmgRand: 7.5,
       bossUltPetGuardMult: 0.5,
       bossChargeHpRatio: 0.6,
       bossChargeTurnInterval: 3,
@@ -394,6 +416,79 @@ export const GAME_DATA = {
       maxBoostLevel: 3,
       bpGainWithPet: 1,
       bpGainSolo: 2
+    },
+    // B.2.1a：統一能力計算系統（原創自訂公式；人／寵／敵共用五圍→七衍生換算）
+    battleEntrance: {
+      enabledDefault: true,
+      normalDurationMs: 1450,
+      bossDurationMs: 2100,
+      partyOffsetX: 5.4,
+      partyOffsetZ: 1.35,
+      enemyOffsetX: -5.4,
+      enemyOffsetZ: 0.45,
+      staggerMs: 85,
+      walkBobAmp: 0.14,
+      bossCamPushZ: -1.45,
+      bossCamPushY: -0.35,
+      normalBannerText: '⚔️ 遭遇敵群！全員就位！',
+      bossBannerText: '🔥 強敵現身！BOSS 戰開始！'
+    },
+    statSystem: {
+      baseStatKeys: ['vit', 'str', 'tgh', 'spd', 'mag'],
+      derivedStatKeys: ['maxHp', 'maxMp', 'atk', 'def', 'agi', 'mnd', 'rec'],
+      baseOffset: {
+        maxHp: 24,
+        maxMp: 2,
+        atk: 3,
+        def: 2,
+        agi: 3,
+        mnd: 3.5,
+        rec: 2
+      },
+      derivedCoefficients: {
+        maxHp: { vit: 2.4, str: 0.4, tgh: 0.6, spd: 0.2, mag: 0.2 },
+        maxMp: { vit: 0.1, str: 0, tgh: 0.1, spd: 0.1, mag: 0.6 },
+        atk:   { vit: 0.1, str: 0.6, tgh: 0.1, spd: 0.1, mag: 0 },
+        def:   { vit: 0.1, str: 0.1, tgh: 0.6, spd: 0.1, mag: 0 },
+        agi:   { vit: 0.02, str: 0.02, tgh: 0.02, spd: 0.24, mag: 0.02 },
+        mnd:   { vit: 0.05, str: 0, tgh: 0.1, spd: 0.05, mag: 0.45 },
+        rec:   { vit: 0.4, str: 0.05, tgh: 0.15, spd: 0.05, mag: 0.2 }
+      },
+      atkMultConfig: {
+        base: 1.0,
+        refPower: 21.8,
+        powerDivisor: 24,
+        minMult: 0.5
+      },
+      allocPointScale: {
+        vit: 2.5,
+        str: 2.0,
+        tgh: 2.0,
+        spd: 2.0,
+        mag: 3.0
+      },
+      jobGrowthRates: {
+        swordsman: { vit: 3.5, str: 3.5, tgh: 2.5, spd: 2.0, mag: 1.5 },
+        archer:    { vit: 2.5, str: 3.0, tgh: 2.0, spd: 4.0, mag: 2.0 },
+        mage:      { vit: 2.0, str: 1.0, tgh: 2.0, spd: 2.5, mag: 5.0 },
+        monk:      { vit: 3.5, str: 2.0, tgh: 2.5, spd: 2.0, mag: 4.0 },
+        axeman:    { vit: 4.0, str: 4.5, tgh: 3.0, spd: 1.5, mag: 1.0 },
+        traveler:  { vit: 2.5, str: 2.5, tgh: 2.5, spd: 2.5, mag: 2.5 }
+      },
+      petRaceGrowthRates: {
+        lizard:    { vit: 3.0, str: 3.0, tgh: 2.5, spd: 2.0, mag: 1.0 },
+        mantis:    { vit: 2.0, str: 3.5, tgh: 1.5, spd: 3.5, mag: 1.0 },
+        imp:       { vit: 2.0, str: 1.5, tgh: 1.5, spd: 3.0, mag: 3.5 },
+        gargoyle:  { vit: 3.5, str: 2.5, tgh: 3.5, spd: 1.5, mag: 1.5 },
+        cactus:    { vit: 2.5, str: 3.0, tgh: 2.5, spd: 2.0, mag: 1.5 },
+        skeleton:  { vit: 3.0, str: 3.0, tgh: 3.0, spd: 2.0, mag: 1.0 },
+        wraith:    { vit: 2.5, str: 2.0, tgh: 2.0, spd: 3.5, mag: 3.0 },
+        golem:     { vit: 4.0, str: 3.5, tgh: 4.0, spd: 1.0, mag: 1.0 },
+        sand_boss: { vit: 4.5, str: 4.0, tgh: 3.5, spd: 2.0, mag: 2.5 },
+        pharaoh:   { vit: 3.5, str: 3.0, tgh: 3.0, spd: 2.5, mag: 4.5 },
+        default:   { vit: 2.5, str: 2.5, tgh: 2.5, spd: 2.0, mag: 2.0 }
+      },
+      petVarianceRange: { min: -2, max: 2 }
     }
   },
 
@@ -439,22 +534,34 @@ export const GAME_DATA = {
     ]
   },
 
-  // 12. 任務 3.5.1：紙娃娃裝備目錄與初始配置（純 JSON）
+  // 12. 任務 3.5.1 / B.2.1a：紙娃娃裝備目錄與初始配置（純 JSON；預留 crystal 水晶裝備欄與 schema）
   equipment: {
     slots: ['head', 'weapon', 'armor', 'accessory'],
+    reservedSlots: ['crystal'],
+    allSlots: ['head', 'weapon', 'armor', 'accessory', 'crystal'],
+    crystalItemSchema: {
+      id: 'string',
+      name: 'string',
+      slot: 'crystal',
+      icon: 'string',
+      elemBonus: { earth: 0, water: 0, fire: 0, wind: 0, light: 0, dark: 0 },
+      bonus: { maxHp: 0, maxMp: 0, atk: 0, def: 0, agi: 0, mnd: 0, rec: 0, atkMult: 0 },
+      desc: 'string'
+    },
     catalog: {
-      eq_head_band: { id: 'eq_head_band', name: '旅人頭巾', slot: 'head', icon: '🧢', bonus: { maxHp: 60, maxMp: 15, atkMult: 0, agi: 3 }, desc: '輕便耐磨的荒漠頭巾，小幅提升生命與敏捷' },
-      eq_head_helm: { id: 'eq_head_helm', name: '青銅騎士盔', slot: 'head', icon: '🪖', bonus: { maxHp: 140, maxMp: 0, atkMult: 0.02, agi: 0 }, desc: '堅固的青銅護盔，大幅強化前排生存力' },
-      eq_wpn_iron: { id: 'eq_wpn_iron', name: '赤焰短劍', slot: 'weapon', icon: '🗡️', bonus: { maxHp: 0, maxMp: 0, atkMult: 0.08, agi: 2 }, desc: '旅人城鐵匠鍛造的短劍，均衡提升輸出與出手速度' },
-      eq_wpn_greatsword: { id: 'eq_wpn_greatsword', name: '沙暴重劍', slot: 'weapon', icon: '⚔️', bonus: { maxHp: 50, maxMp: 0, atkMult: 0.14, agi: -2 }, desc: '高傷害荒漠重劍，略降敏捷換取爆發斬擊' },
-      eq_arm_leather: { id: 'eq_arm_leather', name: '荒漠輕皮甲', slot: 'armor', icon: '🦺', bonus: { maxHp: 110, maxMp: 10, atkMult: 0, agi: 4 }, desc: '透氣輕甲，兼顧防禦與閃避身法' },
-      eq_acc_charm: { id: 'eq_acc_charm', name: '精靈護符', slot: 'accessory', icon: '🧿', bonus: { maxHp: 40, maxMp: 35, atkMult: 0.03, agi: 3 }, desc: '蘊含精靈微光的護身符，強化魔力與全屬性' }
+      eq_head_band: { id: 'eq_head_band', name: '旅人頭巾', slot: 'head', icon: '🧢', bonus: { maxHp: 6, maxMp: 2, atkMult: 0, agi: 0 }, desc: '輕便耐磨的荒漠頭巾，小幅提升生命與魔力' },
+      eq_head_helm: { id: 'eq_head_helm', name: '青銅騎士盔', slot: 'head', icon: '🪖', bonus: { maxHp: 14, maxMp: 0, atkMult: 0.02, agi: 0 }, desc: '堅固的青銅護盔，大幅強化前排生存力' },
+      eq_wpn_iron: { id: 'eq_wpn_iron', name: '赤焰短劍', slot: 'weapon', icon: '🗡️', bonus: { maxHp: 0, maxMp: 0, atkMult: 0.08, agi: 0 }, desc: '旅人城鐵匠鍛造的短劍，均衡提升輸出表現' },
+      eq_wpn_greatsword: { id: 'eq_wpn_greatsword', name: '沙暴重劍', slot: 'weapon', icon: '⚔️', bonus: { maxHp: 5, maxMp: 0, atkMult: 0.14, agi: 0 }, desc: '高傷害荒漠重劍，強化爆發斬擊威力' },
+      eq_arm_leather: { id: 'eq_arm_leather', name: '荒漠輕皮甲', slot: 'armor', icon: '🦺', bonus: { maxHp: 11, maxMp: 1, atkMult: 0, agi: 0 }, desc: '透氣輕甲，兼顧生命與魔力防護' },
+      eq_acc_charm: { id: 'eq_acc_charm', name: '精靈護符', slot: 'accessory', icon: '🧿', bonus: { maxHp: 4, maxMp: 4, atkMult: 0.03, agi: 0 }, desc: '蘊含精靈微光的護身符，強化魔力與全屬性' }
     },
     startingEquipped: {
       head: 'eq_head_band',
       weapon: 'eq_wpn_iron',
       armor: 'eq_arm_leather',
-      accessory: null
+      accessory: null,
+      crystal: null
     },
     startingBag: ['eq_head_helm', 'eq_wpn_greatsword', 'eq_acc_charm']
   },
@@ -534,8 +641,8 @@ export const GAME_DATA = {
       },
       personalityVariance: 0.10
     },
-    berserker: {
-      label: '熱血狂戰',
+    axeman: {
+      label: '戰斧',
       role: 'burst_dps',
       targetPriority: ['chargingBoss', 'broken', 'focusOrder', 'lowestHp', 'lowestShield'],
       healThreshold: 0,
@@ -581,16 +688,16 @@ export const GAME_DATA = {
         breakBoss: '「BOSS 正在蓄力！看我用戰斧打斷牠！」',
         boostBroken: '「破防了！吃我滿 Boost 乾坤一擲！」',
         boostMax: '「熱血沸騰！全開 BP 砸下去！」',
-        sealProtectSwitch: '「隊長要收服那隻？好，我先劈{target}！」',
-        sealProtectHold: '「忍住不砍！隊長快丟封印卡，我先收斧防禦！」',
+        sealProtectSwitch: '「玩家要收服那隻？好，我先劈{target}！」',
+        sealProtectHold: '「忍住不砍！玩家快丟封印卡，我先收斧防禦！」',
         statusPersist: '「這點異常算什麼！硬撐照樣雙斧砸向{target}！」',
         focusOrder: '「收到集火號令！目標{target}，雙斧全開！」',
         mpFallback: '「魔力見底，直接雙斧平砍照樣拆{target}！」',
         normal: '「鎖定{target}，雙重重斧連擊！」'
       }
     },
-    tactician: {
-      label: '弱點精算',
+    mage: {
+      label: '魔法師',
       role: 'weakness_breaker',
       targetPriority: ['chargingBoss', 'focusOrder', 'weakness', 'lowestShield', 'broken', 'lowestHp'],
       healThreshold: 0,
@@ -633,20 +740,20 @@ export const GAME_DATA = {
       },
       personalityVariance: 0.08,
       barks: {
-        breakBoss: '「偵測到毀滅蓄力！精算弱點削盾啟動！」',
+        breakBoss: '「偵測到毀滅蓄力！法術鎖定弱點削盾啟動！」',
         defendBoss: '「缺乏有效破盾屬性，先舉杖防禦減傷！」',
-        sealProtectSwitch: '「避開隊長封印目標，改為精算打擊{target}！」',
+        sealProtectSwitch: '「避開玩家封印目標，改為法術打擊{target}！」',
         sealProtectHold: '「避免誤殺封印目標，本回合轉入防禦待機。」',
         statusLowMp: '「狀態受干擾，改用低耗魔{skill}維持節奏。」',
-        focusOrder: '「依隊長號令鎖定{target}，使魔同步合擊！」',
+        focusOrder: '「依玩家號令鎖定{target}，使魔同步合擊！」',
         weaknessHit: '「弱點分析命中{target}，詠唱{skill}＋使魔合擊！」',
         aoeCover: '「複數魔物聚集，全體魔法覆蓋打擊！」',
         mpReserve: '「保留魔力餘量，先以魔杖牽制{target}。」',
         normal: '「目標{target}護盾最少，精準施放{skill}！」'
       }
     },
-    guardian: {
-      label: '守護支援',
+    archer: {
+      label: '弓箭手',
       role: 'healer_support',
       targetPriority: ['chargingBoss', 'focusOrder', 'lowestShield', 'weakness', 'lowestHp'],
       healThreshold: 0.68,
@@ -694,13 +801,174 @@ export const GAME_DATA = {
         breakBoss: '「箭雨支援破盾，別讓 BOSS 蓄力得逞！」',
         defendBoss: '「無法直接破盾，我先防禦並讓石像鬼護衛！」',
         sealProtectSwitch: '「避開封印目標，改為點射{target}掩護！」',
-        sealProtectHold: '「保護隊長封印目標，我先防禦並由石像鬼待命！」',
-        statusDistress: '「我中異常狀態了！隊長麻煩支援淨化，我先穩住防線！」',
+        sealProtectHold: '「保護玩家封印目標，我先防禦並由石像鬼待命！」',
+        statusDistress: '「我中異常狀態了！玩家麻煩支援淨化，我先穩住防線！」',
         focusOrder: '「收到集火號令！支援射擊{target}！」',
         aoeShred: '「隊伍狀態良好，亂射覆蓋全場破盾！」',
         mpReserve: '「保留補血魔力，以精準弓箭牽制{target}！」',
         normal: '「精準鎖定{target}，支援隊伍推進！」'
       }
+    }
+  },
+
+  // B.2.1b: 五大正式職業 + 旅人（無職）純資料層（不含就職/學技 UI，技能限制欄位預留至 B.2.3）
+  jobs: {
+    traveler: {
+      id: 'traveler',
+      name: '旅人',
+      formal: false,
+      roleDesc: '尚未就職的冒險旅人，五圍均衡成長，可前往酒館取得轉介信後於職業公會就職。',
+      growthRates: { vit: 2.0, str: 2.0, tgh: 2.0, spd: 2.0, mag: 2.0 },
+      allowedWeapons: ['sword', 'dagger', 'staff', 'bow', 'axe'],
+      skillRestrictions: {
+        maxTier: 1,
+        allowedTypes: ['phys', 'guard', 'basic'],
+        exclusivePoolId: null,
+        notes: '旅人階段僅可使用基礎技能，正式技能池預留至 B.2.3 職業公會'
+      }
+    },
+    swordsman: {
+      id: 'swordsman',
+      name: '劍士',
+      formal: true,
+      roleDesc: '攻守兼備的前衛近戰職業，擅長連擊破盾與穩定單體物理輸出。',
+      growthRates: { vit: 2.8, str: 3.0, tgh: 2.5, spd: 2.4, mag: 1.0 },
+      allowedWeapons: ['sword', 'greatsword', 'shield'],
+      skillRestrictions: {
+        maxTier: 3,
+        allowedTypes: ['phys', 'fire', 'earth', 'guard'],
+        exclusivePoolId: 'pool_swordsman',
+        notes: '正式劍士技能上限與轉職階級預留至 B.2.3'
+      }
+    },
+    archer: {
+      id: 'archer',
+      name: '弓箭手',
+      formal: true,
+      roleDesc: '高敏捷遠程物理與戰術支援職業，擅長全體亂射破盾與隊伍續航支援。',
+      growthRates: { vit: 2.0, str: 2.6, tgh: 1.8, spd: 3.4, mag: 1.5 },
+      allowedWeapons: ['bow', 'dagger'],
+      skillRestrictions: {
+        maxTier: 3,
+        allowedTypes: ['phys', 'wind', 'heal', 'guard'],
+        exclusivePoolId: 'pool_archer',
+        notes: '正式弓箭手技能上限與轉職階級預留至 B.2.3'
+      }
+    },
+    mage: {
+      id: 'mage',
+      name: '魔法師',
+      formal: true,
+      roleDesc: '高精神與高魔力的四元素法術專家，擅長針對敵方弱點進行單體與全體魔法爆發。',
+      growthRates: { vit: 1.5, str: 1.0, tgh: 1.5, spd: 2.2, mag: 3.8 },
+      allowedWeapons: ['staff', 'wand'],
+      skillRestrictions: {
+        maxTier: 3,
+        allowedTypes: ['earth', 'water', 'fire', 'wind', 'guard'],
+        exclusivePoolId: 'pool_mage',
+        notes: '正式魔法師技能上限與轉職階級預留至 B.2.3'
+      }
+    },
+    monk: {
+      id: 'monk',
+      name: '僧侶',
+      formal: true,
+      roleDesc: '補血＋光屬魔法攻擊＋普攻的聖職支援職業，兼具隊伍回復與光屬性破暗能力（技能內容預留至 B.2.3 職業公會）。',
+      growthRates: { vit: 2.8, str: 1.8, tgh: 2.5, spd: 1.8, mag: 3.0 },
+      allowedWeapons: ['staff', 'mace', 'robe'],
+      skillRestrictions: {
+        maxTier: 3,
+        allowedTypes: ['heal', 'light', 'phys', 'guard'],
+        exclusivePoolId: 'pool_monk',
+        notes: '定位：補血＋光屬魔法攻擊＋普攻；具體技能內容待 B.2.3 公會實裝'
+      }
+    },
+    axeman: {
+      id: 'axeman',
+      name: '戰斧',
+      formal: true,
+      roleDesc: '高體力、高力量與高防禦的重裝狂攻近戰，擅長單發重擊與蓄力強攻。',
+      growthRates: { vit: 3.2, str: 3.6, tgh: 2.8, spd: 1.6, mag: 0.8 },
+      allowedWeapons: ['axe', 'greataxe'],
+      skillRestrictions: {
+        maxTier: 3,
+        allowedTypes: ['phys', 'earth', 'guard'],
+        exclusivePoolId: 'pool_axeman',
+        notes: '正式戰斧技能上限與轉職階級預留至 B.2.3'
+      }
+    }
+  },
+
+  // B.2.1b: 開局創角四步純資料配置（30 點加於 creationBaseStats 之上，均衡型 6/6/6/6/6 = 28/20/20/27/14）
+  creation: {
+    defaultName: '辛',
+    maxNameLength: 10,
+    noSaveNotice: '目前為原型測試版（無存檔功能），重新整理頁面後需重新進行創角。',
+    creationBaseStats: { vit: 22, str: 14, tgh: 14, spd: 21, mag: 8 },
+    statPointsTotal: 30,
+    statMinPerAttr: 0,
+    statMaxPerAttr: 15,
+    statLabels: {
+      vit: '體力',
+      str: '力量',
+      tgh: '強度',
+      spd: '速度',
+      mag: '魔法'
+    },
+    statPresets: [
+      { id: 'balanced', name: '均衡型', desc: '全項 +6（對齊基準）', alloc: { vit: 6, str: 6, tgh: 6, spd: 6, mag: 6 } },
+      { id: 'vanguard', name: '體攻型', desc: '高血高攻前衛', alloc: { vit: 12, str: 12, tgh: 4, spd: 2, mag: 0 } },
+      { id: 'agile', name: '速攻型', desc: '先手搶攻配點', alloc: { vit: 4, str: 8, tgh: 2, spd: 14, mag: 2 } },
+      { id: 'arcane', name: '魔導型', desc: '高魔高精神', alloc: { vit: 4, str: 0, tgh: 4, spd: 7, mag: 15 } }
+    ],
+    crystalPointsTotal: 10,
+    crystalElements: ['earth', 'water', 'fire', 'wind'],
+    crystalPresets: [
+      { id: 'water_fire', name: '水5火5', alloc: { earth: 0, water: 5, fire: 5, wind: 0 } },
+      { id: 'earth_water', name: '地5水5', alloc: { earth: 5, water: 5, fire: 0, wind: 0 } },
+      { id: 'fire_wind', name: '火5風5', alloc: { earth: 0, water: 0, fire: 5, wind: 5 } },
+      { id: 'wind_earth', name: '風5地5', alloc: { earth: 5, water: 0, fire: 0, wind: 5 } }
+    ],
+    appearanceOptions: {
+      genders: [
+        { id: 'male', label: '男性' },
+        { id: 'female', label: '女性' }
+      ],
+      hairStyles: [
+        { id: 'spiky', label: '刺蝟頭' },
+        { id: 'short', label: '俐落短髮' },
+        { id: 'long', label: '飄逸長髮' },
+        { id: 'ponytail', label: '高馬尾' }
+      ],
+      hairColors: [
+        { id: 'orange', label: '熾橘紅', hex: '#e06938' },
+        { id: 'black', label: '墨夜黑', hex: '#2c3e50' },
+        { id: 'gold', label: '晨曦金', hex: '#e8b931' },
+        { id: 'blue', label: '蒼海藍', hex: '#3a7ca5' },
+        { id: 'purple', label: '星塵紫', hex: '#8e5ea2' },
+        { id: 'silver', label: '銀月白', hex: '#cfd8dc' }
+      ],
+      outfitColors: [
+        { id: 'teal', label: '旅人蒼藍', hex: '#39748a' },
+        { id: 'crimson', label: '緋紅披風', hex: '#a63a3a' },
+        { id: 'emerald', label: '翡翠林衣', hex: '#2e7d5b' },
+        { id: 'violet', label: '秘銀紫袍', hex: '#6c4f8c' },
+        { id: 'desert', label: '沙漠金褐', hex: '#b58938' },
+        { id: 'slate', label: '鐵灰行裝', hex: '#455a64' }
+      ],
+      skinColors: [
+        { id: 'ivory', label: '象牙白', hex: '#ffdbb8' },
+        { id: 'warm', label: '自然暖膚', hex: '#f0be92' },
+        { id: 'tan', label: '陽光小麥', hex: '#d99b66' },
+        { id: 'bronze', label: '古銅深膚', hex: '#a97142' }
+      ]
+    },
+    defaultAppearance: {
+      gender: 'male',
+      hairStyle: 'spiky',
+      hairColor: '#e06938',
+      outfitColor: '#39748a',
+      skinColor: '#ffdbb8'
     }
   }
 };
