@@ -5026,6 +5026,20 @@ body.battle-entrance-active #battle-banner {
   to   { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
 }
 
+/* B.2.2c4 第 0 步：手機直屏 #campfire-prompt 移高至探索選單上方，避免與按鈕列重疊 */
+@media (max-width: 520px) {
+  #campfire-prompt {
+    bottom: 162px !important;
+    max-width: calc(100vw - 24px) !important;
+    white-space: normal !important;
+    text-align: center !important;
+    font-size: 12px !important;
+    line-height: 1.35 !important;
+    padding: 6px 12px !important;
+    border-radius: 14px !important;
+  }
+}
+
 /* B.2.2a: 手機直屏 390x844 橫額與入場橫額不裁切適配 */
 @media (max-width: 520px) {
   #battle-banner,
@@ -5045,5 +5059,189 @@ body.battle-entrance-active #battle-banner {
   }
   .battle-entrance-title {
     font-size: 13px;
+  }
+}
+
+/* B.2.2b: 精英標籤、5–6 隻緊湊 HUD、手機窄屏橫幅避開左上角小地圖 */
+.elite-badge {
+  display: inline-block;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: linear-gradient(135deg, #ffb300, #e65100);
+  color: #fff8e1;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  border: 1px solid #ffe082;
+  box-shadow: 0 0 8px rgba(255, 193, 7, 0.55);
+  vertical-align: middle;
+}
+.enemy-hud.is-elite .enemy-underfoot-row {
+  border: 1px solid rgba(255, 213, 79, 0.85);
+  border-radius: 6px;
+  padding: 2px 4px;
+  background: rgba(52, 24, 6, 0.72);
+  box-shadow: 0 0 10px rgba(255, 193, 7, 0.35);
+}
+.enemy-hud.is-crowd {
+  transform: translate(-50%, 0) scale(0.86);
+  transform-origin: top center;
+}
+.enemy-hud-top.is-crowd {
+  transform: translate(-50%, -100%) scale(0.84);
+  transform-origin: bottom center;
+}
+@media (max-width: 520px) {
+  body.mode-overworld #battle-banner {
+    top: auto !important;
+    bottom: 172px !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    max-width: calc(100vw - 24px) !important;
+    font-size: 11px !important;
+    padding: 6px 12px !important;
+    white-space: normal !important;
+    text-align: center !important;
+  }
+  .enemy-hud.is-crowd {
+    transform: translate(-50%, 0) scale(0.76);
+  }
+  .enemy-hud-top.is-crowd {
+    transform: translate(-50%, -100%) scale(0.74);
+  }
+}
+
+/* B.2.2c1: 室內 NPC 對話與荒漠道具店彈窗（單行按鈕不折行＋手機適配） */
+.npc-dialog-modal {
+  width: min(520px, calc(100vw - 24px));
+  max-height: min(82vh, 620px);
+}
+.npc-dialog-bubble {
+  background: linear-gradient(180deg, rgba(32, 24, 16, 0.92), rgba(20, 15, 11, 0.95));
+  border: 1.5px solid rgba(255, 213, 79, 0.45);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+.npc-speaker-name {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: #ffe082;
+  margin-bottom: 5px;
+  letter-spacing: 0.5px;
+}
+.npc-dialog-text {
+  font-size: 13px;
+  line-height: 1.55;
+  color: #f5efe2;
+}
+.npc-dialog-pager {
+  margin-top: 8px;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+}
+.npc-shop-feedback {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 6px 10px;
+  border-radius: 6px;
+  margin-bottom: 8px;
+  background: rgba(16, 40, 56, 0.85);
+  border: 1px solid rgba(128, 222, 234, 0.45);
+  color: #b2ebf2;
+}
+.npc-shop-feedback.warn {
+  background: rgba(68, 24, 16, 0.9);
+  border-color: rgba(255, 138, 101, 0.65);
+  color: #ffccbc;
+}
+.npc-shop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 310px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.npc-shop-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 7px;
+  background: rgba(16, 26, 40, 0.84);
+  border: 1px solid rgba(130, 195, 228, 0.28);
+}
+.npc-shop-info {
+  min-width: 0;
+  flex: 1;
+}
+.npc-shop-name-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #fff8e1;
+}
+.npc-shop-stock {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #80deea;
+  background: rgba(0, 188, 212, 0.14);
+  border: 1px solid rgba(128, 222, 234, 0.35);
+  padding: 1px 6px;
+  border-radius: 10px;
+}
+.npc-shop-desc {
+  font-size: 10.5px;
+  color: #b0bec5;
+  margin-top: 2px;
+  line-height: 1.35;
+}
+.npc-buy-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  background: linear-gradient(180deg, rgba(255, 193, 7, 0.28), rgba(230, 126, 34, 0.28));
+  border: 1px solid rgba(255, 213, 79, 0.72);
+  color: #ffe082;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+.npc-buy-btn:hover {
+  background: linear-gradient(180deg, rgba(255, 193, 7, 0.42), rgba(230, 126, 34, 0.42));
+}
+.npc-buy-btn:active {
+  transform: scale(0.97);
+}
+.npc-buy-btn.poor {
+  opacity: 0.65;
+  border-color: rgba(255, 138, 101, 0.55);
+  color: #ffab91;
+}
+.npc-dialog-modal .mini-action-btn,
+.npc-dialog-modal .npc-buy-btn {
+  white-space: nowrap;
+}
+@media (max-width: 520px) {
+  .npc-dialog-modal {
+    width: calc(100vw - 20px);
+    max-height: 80vh;
+  }
+  .npc-shop-row {
+    padding: 8px 9px;
+    gap: 8px;
+  }
+  .npc-buy-btn {
+    padding: 6px 10px;
+    font-size: 11px;
   }
 }

@@ -234,6 +234,24 @@
     </div>
   </div>
 
+  <!-- =====================================================================
+       B.2.2c1: 室內 NPC 對話與荒漠道具店彈窗（純自訂 RPG 樣式，零原生彈窗）
+       ===================================================================== -->
+  <div class="campfire-modal npc-dialog-modal overworld-only" id="npc-dialog-modal" role="dialog" aria-modal="true" aria-label="NPC 對話與商店">
+    <div class="modal-header">
+      <h3 id="npc-dialog-title">🏠 荒漠道具店</h3>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span style="font-size:12px;font-weight:800;color:#ffd54f;" id="npc-wallet-label">💰 $200 · 🃏 2 張</span>
+        <button class="close-btn" type="button" data-action="closeNpcDialog">✕</button>
+      </div>
+    </div>
+    <div id="npc-dialog-body"></div>
+    <div class="camp-footer">
+      <span style="font-size:10.5px;color:#90a4ae;" id="npc-dialog-hint">按 [ESC] 或 [E] 關閉</span>
+      <button class="mini-action-btn gold" type="button" data-action="closeNpcDialog">離開對話</button>
+    </div>
+  </div>
+
   <!-- 頂部回合與敏捷順序軸 (僅戰鬥模式) -->
   <div class="top-bar battle-only">
     <div class="turn-diamond">

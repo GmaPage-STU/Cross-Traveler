@@ -35,6 +35,34 @@ export const GAME_DATA = {
     petFeedLoyaltyGain: 25
   },
 
+  // B.2.2c1: 室內商店商品清單（純 JSON，可供道具店與未來店舖重用）
+  shops: {
+    desert_item_shop: {
+      id: 'desert_item_shop',
+      name: '荒漠道具店',
+      keeperName: '道具店老闆・瑪莎',
+      greeting: '歡迎光臨荒漠道具店！出門探險前先補齊藥水同封印卡吧。',
+      catalog: [
+        { id: 'potion', kind: 'item', itemId: 'potion', name: '生命藥水', price: 50, desc: '恢復單體 60 HP（若倒地以 30% HP 復活）' },
+        { id: 'bread', kind: 'item', itemId: 'bread', name: '旅人麵包', price: 60, desc: '恢復單體 12 MP（長戰線補師／法師必備）' },
+        { id: 'herb', kind: 'item', itemId: 'herb', name: '萬能淨化草', price: 40, desc: '解除劇毒／石化／混亂異常並恢復 12 HP' },
+        { id: 'seal_card', kind: 'seal_card', name: '魔物封印卡', price: 80, desc: '戰鬥中捕獲魔物夥伴（精英個體具更高下限）' }
+      ]
+    },
+    village_item_shop: {
+      id: 'village_item_shop',
+      name: '沙風村道具店',
+      keeperName: '村莊店主・老吉姆',
+      greeting: '歡迎來到沙風村道具店！這裡貨源充足，旅人補給應有盡有。',
+      catalog: [
+        { id: 'potion', kind: 'item', itemId: 'potion', name: '生命藥水', price: 50, desc: '恢復單體 60 HP（若倒地以 30% HP 復活）' },
+        { id: 'bread', kind: 'item', itemId: 'bread', name: '旅人麵包', price: 60, desc: '恢復單體 12 MP（長戰線補師／法師必備）' },
+        { id: 'herb', kind: 'item', itemId: 'herb', name: '萬能淨化草', price: 40, desc: '解除劇毒／石化／混亂異常並恢復 12 HP' },
+        { id: 'seal_card', kind: 'seal_card', name: '魔物封印卡', price: 80, desc: '戰鬥中捕獲魔物夥伴（精英個體具更高下限）' }
+      ]
+    }
+  },
+
   // 3. 戰鬥消耗品清單
   items: {
     potion: { id: 'potion', name: '生命藥水', price: 50, icon: 'potion', desc: '恢復單體 60 HP（若隊友倒地，以 30% HP 復活）' },
@@ -308,7 +336,19 @@ export const GAME_DATA = {
           { id: 'ow_patrol_2', name: '骸骨遺跡巡邏隊', spriteId: 'e3', formationKey: 'patrol_skeleton', scale: 1.62, isBoss: false, speed: 1.65, gridWaypoints: [[11, 5], [11, 9]] },
           { id: 'ow_boss', name: '荒漠狂暴沙魔 (BOSS)', spriteId: 'e1', formationKey: 'boss_sand', scale: 2.35, isBoss: true, speed: 0, gridWaypoints: [[7, 2]] }
         ],
-        chests: []
+        chests: [],
+        buildings: [
+          { id: 'bldg_desert_item_shop', name: '荒漠道具店', gridCol: 10, gridRow: 10, doorCol: 10, doorRow: 11, targetMapId: 'item_shop_interior' }
+        ],
+        villagePortal: {
+          id: 'portal_desert_to_village',
+          name: '沙風村村口小徑',
+          gridCol: 4,
+          gridRow: 11,
+          targetMapId: 'village_200',
+          targetX: 100,
+          targetY: 111
+        }
       },
       dungeon: {
         name: '幽暗地下遺跡',
@@ -973,6 +1013,116 @@ export const GAME_DATA = {
   },
 
   // B.2.2a: 地圖數據化與 300x300 分塊引擎定義（座標 x/y 由 1 起算，純 JSON）
+  // B.2.2b: 隨機遇敵、1–6 隻站位表、總預算縮放、精英變色與大地圖生成設定（純 JSON）
+  encounters: {
+    countWeights: { 1: 10, 2: 25, 3: 40, 4: 20, 5: 5, 6: 0 },
+    normalCountWeights: { 2: 25, 3: 40, 4: 20, 5: 5 },
+    eliteSpawnChance: 0.10,
+    ambushCount: 6,
+    ambushEliteCount: 1,
+    slots: {
+      1: {
+        scaleMult: 1.08,
+        positions: [[-3.8, 0, -0.4]]
+      },
+      2: {
+        scaleMult: 1.0,
+        positions: [[-4.7, 0, -1.6], [-2.7, 0, 0.9]]
+      },
+      3: {
+        scaleMult: 1.0,
+        positions: [[-5.1, 0, -2.1], [-2.3, 0, -1.7], [-3.9, 0, 1.0]]
+      },
+      4: {
+        scaleMult: 0.95,
+        positions: [[-5.4, 0, -2.2], [-2.2, 0, -1.9], [-5.0, 0, 1.1], [-1.9, 0, 1.3]]
+      },
+      5: {
+        scaleMult: 0.9,
+        positions: [
+          [-6.0, 0, -2.7], [-5.1, 0, -0.2], [-4.3, 0, 2.3],
+          [-2.9, 0, -1.7], [-1.8, 0, 1.3]
+        ]
+      },
+      6: {
+        scaleMult: 0.88,
+        positions: [
+          [-6.0, 0, -2.8], [-5.0, 0, -0.3], [-4.2, 0, 2.2],
+          [-3.1, 0, -2.1], [-2.1, 0, 0.3],  [-1.2, 0, 2.6]
+        ]
+      }
+    },
+    scaling: {
+      1: { hpMult: 3.4,  shieldMin: 10, shieldMax: 12, atkMult: 1.45, rewardTotalMult: 1.6 },
+      2: { hpMult: 1.45, shieldMin: 7,  shieldMax: 7,  atkMult: 1.05, rewardTotalMult: 0.9 },
+      3: { hpMult: 1.0,  shieldMin: 5,  shieldMax: 6,  atkMult: 1.0,  rewardTotalMult: 1.0 },
+      4: { hpMult: 0.78, shieldMin: 4,  shieldMax: 4,  atkMult: 0.88, rewardTotalMult: 1.1 },
+      5: { hpMult: 0.58, shieldMin: 3,  shieldMax: 3,  atkMult: 0.72, rewardTotalMult: 1.2 },
+      6: { hpMult: 0.55, shieldMin: 3,  shieldMax: 3,  atkMult: 0.75, rewardTotalMult: 1.35 }
+    },
+    elite: {
+      prefix: '精英・',
+      badge: '★ 精英',
+      cacheSuffix: '__elite',
+      petVarianceRange: { min: 1, max: 2 }
+    },
+    enemyTemplates: {
+      e2: {
+        spriteId: 'e2', templateKey: 'e2', raceId: 'cactus', lv: 1,
+        baseStats: { vit: 22, str: 21, tgh: 18, spd: 27, mag: 8 },
+        hpScale: 2.66, name: '劇毒仙人掌怪', isBoss: false,
+        shield: 5, maxShield: 5, agi: 11, scale: 1.55,
+        innateCrystal: { earth: 8, water: 2 }, crystal: { earth: 8, water: 2 },
+        weaknesses: ['axe', 'fire', 'wind'], goldReward: 75, expReward: 55
+      },
+      e3: {
+        spriteId: 'e3', templateKey: 'e3', raceId: 'skeleton', lv: 1,
+        baseStats: { vit: 27, str: 22, tgh: 22, spd: 25, mag: 4 },
+        hpScale: 2.36, name: '遺跡武裝骸骨', isBoss: false,
+        shield: 6, maxShield: 6, agi: 11, scale: 1.65,
+        innateCrystal: { water: 7, earth: 3 }, crystal: { water: 7, earth: 3 },
+        weaknesses: ['sword', 'earth', 'staff'], goldReward: 85, expReward: 65
+      },
+      e4: {
+        spriteId: 'e4', templateKey: 'e4', raceId: 'wraith', lv: 1,
+        baseStats: { vit: 20, str: 22, tgh: 16, spd: 27, mag: 20 },
+        hpScale: 2.75, name: '暗影幽靈', isBoss: false,
+        shield: 5, maxShield: 5, agi: 11, scale: 1.58,
+        innateCrystal: { wind: 6, water: 4 }, crystal: { wind: 6, water: 4 },
+        weaknesses: ['fire', 'bow', 'sword'], goldReward: 105, expReward: 85
+      },
+      e5: {
+        spriteId: 'e5', templateKey: 'e5', raceId: 'golem', lv: 1,
+        baseStats: { vit: 34, str: 28, tgh: 30, spd: 12, mag: 4 },
+        hpScale: 2.05, name: '古代石魔像', isBoss: false,
+        shield: 6, maxShield: 6, agi: 8, scale: 1.88,
+        innateCrystal: { earth: 9, fire: 1 }, crystal: { earth: 9, fire: 1 },
+        weaknesses: ['axe', 'water', 'wind'], goldReward: 125, expReward: 95
+      }
+    },
+    pools: {
+      field: ['e2', 'e3'],
+      cave: ['e4', 'e5'],
+      stress_300: ['e2', 'e3', 'e4', 'e5'],
+      cave_100:      ['e3', 'e4', 'e5', 'e2'],
+      overworld_300: ['e2', 'e3', 'e4', 'e5']
+    },
+    spawnProfiles: {
+      field: {
+        minCount: 6, maxCount: 10, spawnRadius: 40, minSpawnDist: 12, despawnRadius: 55,
+        safeZone: false, speed: 2.05, chaseRadius: 4.5, retreatChaseCooldown: 3.5
+      },
+      cave: {
+        minCount: 10, maxCount: 14, spawnRadius: 40, minSpawnDist: 12, despawnRadius: 55,
+        safeZone: false, speed: 2.2, chaseRadius: 4.8, retreatChaseCooldown: 3.5
+      },
+      town: {
+        minCount: 0, maxCount: 0, spawnRadius: 40, minSpawnDist: 12, despawnRadius: 55,
+        safeZone: true, speed: 0, chaseRadius: 0, retreatChaseCooldown: 0
+      }
+    }
+  },
+
   maps: {
     coordBase: 1,
     targetSizes: {
@@ -988,7 +1138,36 @@ export const GAME_DATA = {
       water:      { id: 'water',      label: '水域',   walkable: false, height: 0.16, color: '#397b9c', kind: 'ground' },
       wall:       { id: 'wall',       label: '邊界牆', walkable: false, height: 1.5,  color: '#5a4a38', kind: 'wall' },
       obstacle:   { id: 'obstacle',   label: '岩障礙', walkable: false, height: 1.15, color: '#6b5e50', kind: 'obstacle' },
-      deco:       { id: 'deco',       label: '裝飾物', walkable: true,  height: 0.55, color: '#4d7c4a', kind: 'deco' }
+      deco:          { id: 'deco',          label: '裝飾物',   walkable: true,  height: 0.55, color: '#4d7c4a', kind: 'deco' },
+      wood_floor:    { id: 'wood_floor',    label: '木質地板', walkable: true,  height: 0.1,  color: '#b08456', kind: 'ground' },
+      wood_floor_alt:{ id: 'wood_floor_alt',label: '暖木地板', walkable: true,  height: 0.1,  color: '#9f754a', kind: 'ground' },
+      carpet:        { id: 'carpet',        label: '店內紅毯', walkable: true,  height: 0.1,  color: '#9e3b33', kind: 'road' },
+      interior_wall: { id: 'interior_wall', label: '室內牆壁', walkable: false, height: 1.85, color: '#5c4330', kind: 'wall' },
+      counter:       { id: 'counter',       label: '木質櫃檯', walkable: false, height: 0.95, color: '#70482a', kind: 'counter' },
+      shelf:         { id: 'shelf',         label: '道具貨架', walkable: false, height: 1.45, color: '#825937', kind: 'shelf' },
+      door_mat:      { id: 'door_mat',      label: '出入口踏墊', walkable: true, height: 0.1, color: '#d9a441', kind: 'road' },
+      plaza_stone:   { id: 'plaza_stone',   label: '廣場石磚',   walkable: true,  height: 0.18, color: '#cbb793', kind: 'road' },
+      house_wall:    { id: 'house_wall',    label: '民居外牆',   walkable: false, height: 2.0,  color: '#9c6e44', kind: 'wall' },
+      shop_wall:     { id: 'shop_wall',     label: '商店外牆',   walkable: false, height: 2.2,  color: '#b5563c', kind: 'wall' },
+      farmland:      { id: 'farmland',      label: '農田',       walkable: true,  height: 0.16, color: '#6b5335', kind: 'ground' },
+      crop:          { id: 'crop',          label: '農作物',     walkable: true,  height: 0.45, color: '#689f38', kind: 'deco' },
+      fence:         { id: 'fence',         label: '木圍欄',     walkable: false, height: 0.75, color: '#795548', kind: 'counter' },
+      well:          { id: 'well',          label: '石水井',     walkable: false, height: 1.05, color: '#607d8b', kind: 'obstacle' },
+      cave_floor:    { id: 'cave_floor',    label: '洞窟岩地',   walkable: true,  height: 0.16, color: '#53586b', kind: 'ground' },
+      cave_floor_alt:{ id: 'cave_floor_alt',label: '濕潤岩地',   walkable: true,  height: 0.16, color: '#474c5e', kind: 'ground' },
+      cave_wall:     { id: 'cave_wall',     label: '洞窟岩壁',   walkable: false, height: 2.35, color: '#272a36', kind: 'wall' },
+      cave_water:    { id: 'cave_water',    label: '地下水池',   walkable: false, height: 0.12, color: '#2b7a9e', kind: 'ground' },
+      cave_crystal:  { id: 'cave_crystal',  label: '發光晶簇',   walkable: false, height: 1.05, color: '#4dd0e1', kind: 'deco' },
+      grass:         { id: 'grass',         label: '草原',       walkable: true,  height: 0.18, color: '#6c9152', kind: 'ground' },
+      grass_alt:     { id: 'grass_alt',     label: '野花草地',   walkable: true,  height: 0.18, color: '#5d8045', kind: 'ground' },
+      tree:          { id: 'tree',          label: '樹林',       walkable: false, height: 1.65, color: '#2e5c34', kind: 'obstacle' },
+      city_wall:     { id: 'city_wall',     label: '城牆',       walkable: false, height: 2.8,  color: '#7a756c', kind: 'wall' },
+      city_stone:    { id: 'city_stone',    label: '大城石磚',   walkable: true,  height: 0.2,  color: '#c4bfb4', kind: 'road' },
+      guild_wall:    { id: 'guild_wall',    label: '公會石牆',   walkable: false, height: 2.6,  color: '#455a64', kind: 'wall' },
+      tavern_wall:   { id: 'tavern_wall',   label: '酒館木牆',   walkable: false, height: 2.3,  color: '#8d4f32', kind: 'wall' },
+      dorm_wall:     { id: 'dorm_wall',     label: '宿舍磚牆',   walkable: false, height: 2.2,  color: '#6d5e72', kind: 'wall' },
+      fountain:      { id: 'fountain',      label: '噴泉池',     walkable: false, height: 0.65, color: '#4fc3f7', kind: 'obstacle' },
+      garden_flower: { id: 'garden_flower', label: '花圃',       walkable: true,  height: 0.35, color: '#e57373', kind: 'deco' }
     },
     definitions: {
       desert: {
@@ -1031,6 +1210,9 @@ export const GAME_DATA = {
         chunkSize: 32,
         loadRadiusChunks: 1,
         spawn: { x: 150, y: 150 },
+        spawnProfile: 'field',
+        encounterPool: 'stress_300',
+        safeZone: false,
         procedural: {
           seed: 20261221,
           borderWidth: 1,
@@ -1042,6 +1224,674 @@ export const GAME_DATA = {
           { id: 'return_desert', x: 150, y: 150, targetMap: 'desert', targetX: 8, targetY: 12, label: '返回荒漠營地' }
         ],
         anchors: []
+      },
+      item_shop_interior: {
+        id: 'item_shop_interior',
+        name: '荒漠道具店',
+        mode: 'interior',
+        width: 20,
+        height: 20,
+        tileSize: 1.1,
+        chunkSize: 32,
+        loadRadiusChunks: 1,
+        safeZone: true,
+        spawnProfile: 'town',
+        lighting: 'interior_warm',
+        spawn: { x: 10, y: 18 },
+        exitReturn: { zone: 'desert', gridCol: 10, gridRow: 11, facing: 1 },
+        layout: {
+          floorTile: 'wood_floor',
+          floorAltTile: 'wood_floor_alt',
+          wallTile: 'interior_wall',
+          doorTiles: [[10, 20], [11, 20]],
+          carpetRects: [
+            { x1: 9, y1: 8, x2: 12, y2: 19 }
+          ],
+          counterRects: [
+            { x1: 7, y1: 6, x2: 14, y2: 6 },
+            { x1: 7, y1: 5, x2: 7, y2: 5 },
+            { x1: 14, y1: 5, x2: 14, y2: 5 }
+          ],
+          shelfRects: [
+            { x1: 3, y1: 4, x2: 4, y2: 9 },
+            { x1: 3, y1: 12, x2: 4, y2: 16 },
+            { x1: 17, y1: 4, x2: 18, y2: 9 },
+            { x1: 17, y1: 12, x2: 18, y2: 16 },
+            { x1: 8, y1: 2, x2: 13, y2: 2 }
+          ],
+          decoTiles: [[2, 18], [19, 18], [6, 3], [15, 3]]
+        },
+        portals: [
+          { id: 'exit_to_desert', x: 10, y: 20, x2: 11, y2: 20, targetZone: 'desert', targetCol: 10, targetRow: 11, label: '離開道具店（返回荒漠營地）' }
+        ],
+        npcs: [
+          {
+            id: 'npc_item_shopkeeper',
+            name: '道具店老闆・瑪莎',
+            spriteType: 'woman',
+            palette: { hair: '#6d4c41', outfit: '#c0392b', skin: '#ffdbb8', accent: '#fff3e0' },
+            x: 10,
+            y: 5,
+            facing: 'south',
+            interactionType: 'shop',
+            shopId: 'desert_item_shop',
+            dialog: [
+              '歡迎光臨荒漠道具店！出門探險前先補齊藥水同封印卡吧。',
+              '店內貨架都係剛運到嘅旅人補給，有需要隨時同我講！'
+            ]
+          }
+        ],
+        interactables: [
+          { id: 'counter_shop', label: '櫃檯交易', x: 10, y: 7, radius: 2.4, type: 'shop', npcId: 'npc_item_shopkeeper', shopId: 'desert_item_shop' },
+          { id: 'shelf_west', label: '藥水貨架', x: 5, y: 7, radius: 1.8, type: 'talk', name: '藥水貨架', dialog: ['架上整齊擺滿咗生命藥水同萬能淨化草，散發住淡淡草藥香。'] },
+          { id: 'shelf_east', label: '封印卡展示櫃', x: 16, y: 7, radius: 1.8, type: 'talk', name: '封印卡展示櫃', dialog: ['玻璃櫃入面陳列住閃亮嘅魔物封印卡，去前面櫃檯就可以直接購買！'] }
+        ],
+        anchors: [
+          { id: 'counter_center', x: 10, y: 6 },
+          { id: 'door_entry', x: 10, y: 19 }
+        ]
+      },
+      village_200: {
+        id: 'village_200',
+        name: '沙風村（200×200）',
+        mode: 'chunked',
+        layoutType: 'village',
+        width: 200,
+        height: 200,
+        tileSize: 1.3,
+        chunkSize: 32,
+        loadRadiusChunks: 1,
+        safeZone: true,
+        spawnProfile: 'town',
+        spawn: { x: 100, y: 111 },
+        plazaCampfire: { x: 100, y: 100 },
+        layout: {
+          borderWidth: 2,
+          plazaRect: { x1: 90, y1: 90, x2: 110, y2: 110 },
+          mainRoads: [
+            { x1: 98, y1: 3, x2: 102, y2: 198 },
+            { x1: 3, y1: 98, x2: 198, y2: 102 }
+          ],
+          buildings: [
+            { id: 'v_bldg_shop', name: '沙風村道具店', tile: 'shop_wall', x1: 84, y1: 92, x2: 89, y2: 95, doorX: 87, doorY: 96, targetMapId: 'village_item_shop' },
+            { id: 'v_bldg_house_a', name: '旅人之家', tile: 'house_wall', x1: 111, y1: 92, x2: 116, y2: 95, doorX: 113, doorY: 96, targetMapId: 'village_house_a' },
+            { id: 'v_bldg_house_b', name: '草藥師小屋', tile: 'house_wall', x1: 91, y1: 84, x2: 95, y2: 87, doorX: 93, doorY: 88, targetMapId: 'village_house_b' }
+          ],
+          wells: [[106, 97], [86, 106], [114, 106], [100, 74], [100, 128]],
+          farmZones: [
+            { x1: 14, y1: 24, x2: 36, y2: 86 },
+            { x1: 14, y1: 114, x2: 36, y2: 176 },
+            { x1: 164, y1: 24, x2: 186, y2: 86 },
+            { x1: 164, y1: 114, x2: 186, y2: 176 }
+          ],
+          residentialZones: [
+            { x1: 44, y1: 44, x2: 82, y2: 84 },
+            { x1: 118, y1: 44, x2: 156, y2: 84 },
+            { x1: 44, y1: 116, x2: 82, y2: 156 },
+            { x1: 118, y1: 116, x2: 156, y2: 156 }
+          ]
+        },
+        portals: [
+          { id: 'v_south_to_desert', type: 'exit_to_zone', x: 100, y: 113, targetZone: 'desert', targetCol: 4, targetRow: 11, label: '南村口（返回荒漠營地）' },
+          { id: 'v_north_to_cave', type: 'enter_chunk_map', x: 100, y: 86, targetMapId: 'cave_100', targetX: 50, targetY: 90, label: '北村口・進入【幽晶洞窟】' },
+          { id: 'v_east_to_overworld', type: 'enter_chunk_map', x: 114, y: 100, targetMapId: 'overworld_300', targetX: 43, targetY: 150, label: '東村口・前往【廣闊野外 300×300】' },
+          { id: 'v_enter_shop', type: 'enter_interior', x: 87, y: 96, targetMapId: 'village_item_shop', returnChunkMapId: 'village_200', returnX: 87, returnY: 97, label: '進入【沙風村道具店】' },
+          { id: 'v_enter_house_a', type: 'enter_interior', x: 113, y: 96, targetMapId: 'village_house_a', returnChunkMapId: 'village_200', returnX: 113, returnY: 97, label: '進入【旅人之家】' },
+          { id: 'v_enter_house_b', type: 'enter_interior', x: 93, y: 88, targetMapId: 'village_house_b', returnChunkMapId: 'village_200', returnX: 93, returnY: 89, label: '進入【草藥師小屋】' }
+        ],
+        npcs: [
+          {
+            id: 'npc_villager_elder',
+            name: '村長・奧爾登',
+            spriteType: 'elderA',
+            palette: { hair: '#eceff1', outfit: '#3f51b5', skin: '#f5d0b5', accent: '#8d6e63' },
+            x: 100,
+            y: 96,
+            facing: 'south',
+            interactionType: 'talk',
+            dialog: [
+              '歡迎來到沙風村！這裡是沙漠與綠洲交界的安寧聚落，村內不會有魔物闖入。',
+              '廣場西邊有道具店，東邊同北邊住咗幾戶熱心村民，旅途累了不妨四處逛逛。'
+            ]
+          },
+          {
+            id: 'npc_villager_scout',
+            name: '巡邏隊員・凱恩',
+            spriteType: 'man',
+            palette: { hair: '#3e2723', outfit: '#2e7d32', skin: '#e8b88a', accent: '#5d4037' },
+            x: 96,
+            y: 102,
+            facing: 'east',
+            interactionType: 'talk',
+            dialog: [
+              '最近村外偶爾見到身上泛住金色微光的精英魔物，比平時棘手得多。',
+              '不過聽聞如果能趁破防時用封印卡收服，牠們的天賦下限也比普通魔物高一截！'
+            ]
+          },
+          {
+            id: 'npc_villager_tamer',
+            name: '見習馴獸師・米婭',
+            spriteType: 'woman',
+            palette: { hair: '#d87a2a', outfit: '#39748a', skin: '#ffe0c2', accent: '#fff8e1' },
+            x: 104,
+            y: 102,
+            facing: 'west',
+            interactionType: 'talk',
+            dialog: [
+              '封印魔物最重要的訣竅就是先打碎護盾再壓低血量，這樣成功率會大幅提升。',
+              '出門前記得去西邊找老吉姆多備幾張魔物封印卡喔！'
+            ]
+          },
+          {
+            id: 'npc_villager_merchant',
+            name: '行商・托馬斯',
+            spriteType: 'man',
+            palette: { hair: '#5d4037', outfit: '#b87333', skin: '#f2c6a0', accent: '#3e2723' },
+            x: 95,
+            y: 97,
+            facing: 'south',
+            interactionType: 'talk',
+            dialog: [
+              '荒漠營地嘅營火適合緊急休整，但想舒舒服服採購補給，始終係村裡道具店最齊全。',
+              '聽講北方山路遲啲會修通往更廣闊嘅野外，到時商隊生意肯定更熱鬧！'
+            ]
+          },
+          {
+            id: 'npc_villager_child_a',
+            name: '活潑男童・小豆',
+            spriteType: 'childA',
+            palette: { hair: '#4e342e', outfit: '#ef6c00', skin: '#ffdbb8', accent: '#37474f' },
+            x: 98,
+            y: 103,
+            facing: 'south',
+            interactionType: 'talk',
+            dialog: [
+              '哇！你係咪外地來嘅旅人？我大個仔都想帶住寵物去探險！',
+              '聽講北面幽晶洞窟入面有好多發光晶石，不過村長唔俾我哋行過去。'
+            ]
+          },
+          {
+            id: 'npc_villager_child_b',
+            name: '愛笑女童・小花',
+            spriteType: 'childB',
+            palette: { hair: '#6d3b2b', outfit: '#ec407a', skin: '#ffe0c2', accent: '#fff59d' },
+            x: 102,
+            y: 103,
+            facing: 'south',
+            interactionType: 'talk',
+            dialog: [
+              '我今日幫莉娜姐姐執咗好多草藥，佢獎勵咗我一粒蜂蜜糖！',
+              '廣場中間個營火夜晚好暖，大家都會圍埋聽村長講古仔。'
+            ]
+          }
+        ],
+        interactables: [
+          { id: 'v_plaza_well', label: '廣場古井', x: 106, y: 97, radius: 2.0, type: 'talk', name: '廣場古井', dialog: ['清涼的地下水映出藍天，係成條沙風村賴以維生嘅綠洲水源。'] }
+        ],
+        anchors: [
+          { id: 'plaza_center', x: 100, y: 100 },
+          { id: 'south_gate', x: 100, y: 113 },
+          { id: 'north_gate_reserved', x: 100, y: 86 }
+        ]
+      },
+      village_item_shop: {
+        id: 'village_item_shop',
+        templateId: 'item_shop_interior',
+        name: '沙風村道具店',
+        exitReturn: { chunkMapId: 'village_200', x: 87, y: 97, facing: 1 },
+        portals: [
+          { id: 'exit_to_village_shop', x: 10, y: 20, x2: 11, y2: 20, targetChunkMapId: 'village_200', targetX: 87, targetY: 97, label: '離開道具店（返回沙風村）' }
+        ],
+        npcs: [
+          {
+            id: 'npc_village_shopkeeper',
+            name: '村莊店主・老吉姆',
+            spriteType: 'elderA',
+            palette: { hair: '#cfd8dc', outfit: '#6d4c41', skin: '#f0c4a0', accent: '#ffb300' },
+            x: 10,
+            y: 5,
+            facing: 'south',
+            interactionType: 'shop',
+            shopId: 'village_item_shop',
+            dialog: [
+              '歡迎來到沙風村道具店！這裡貨源充足，旅人補給應有盡有。',
+              '要補藥水、麵包定封印卡？儘管挑選！'
+            ]
+          }
+        ],
+        interactables: [
+          { id: 'v_counter_shop', label: '櫃檯交易', x: 10, y: 7, radius: 2.4, type: 'shop', npcId: 'npc_village_shopkeeper', shopId: 'village_item_shop' },
+          { id: 'v_shelf_west', label: '村莊雜貨架', x: 5, y: 7, radius: 1.8, type: 'talk', name: '村莊雜貨架', dialog: ['貨架上整齊碼放住沙風村特產乾糧同藥草瓶。'] }
+        ]
+      },
+      village_house_a: {
+        id: 'village_house_a',
+        name: '旅人之家',
+        mode: 'interior',
+        width: 20,
+        height: 20,
+        tileSize: 1.1,
+        chunkSize: 32,
+        loadRadiusChunks: 1,
+        safeZone: true,
+        spawnProfile: 'town',
+        lighting: 'interior_warm',
+        spawn: { x: 10, y: 18 },
+        exitReturn: { chunkMapId: 'village_200', x: 113, y: 97, facing: 1 },
+        layout: {
+          floorTile: 'wood_floor',
+          floorAltTile: 'wood_floor_alt',
+          wallTile: 'interior_wall',
+          doorTiles: [[10, 20], [11, 20]],
+          carpetRects: [{ x1: 8, y1: 9, x2: 13, y2: 14 }],
+          counterRects: [{ x1: 9, y1: 11, x2: 12, y2: 12 }],
+          shelfRects: [
+            { x1: 3, y1: 3, x2: 6, y2: 4 },
+            { x1: 15, y1: 3, x2: 18, y2: 4 },
+            { x1: 3, y1: 14, x2: 4, y2: 17 }
+          ],
+          decoTiles: [[2, 18], [19, 18], [18, 15]]
+        },
+        portals: [
+          { id: 'exit_house_a', x: 10, y: 20, x2: 11, y2: 20, targetChunkMapId: 'village_200', targetX: 113, targetY: 97, label: '離開旅人之家（返回沙風村）' }
+        ],
+        npcs: [
+          {
+            id: 'npc_house_a_hunter',
+            name: '老獵人・巴魯',
+            spriteType: 'elderA',
+            palette: { hair: '#b0bec5', outfit: '#4e5d3a', skin: '#d9a070', accent: '#5d4037' },
+            x: 10,
+            y: 8,
+            facing: 'south',
+            interactionType: 'talk',
+            dialog: [
+              '年輕旅人，屋企簡陋啲唔好介意，隨便坐！',
+              '我後生嗰陣成日去沙漠狩獵，記得遇到成群魔物伏擊時，優先集火破盾最穩陣。',
+              '屋角書架放住我以前畫嘅魔物習性筆記，得閒可以睇下。'
+            ]
+          }
+        ],
+        interactables: [
+          { id: 'house_a_books', label: '狩獵筆記架', x: 4, y: 5, radius: 1.9, type: 'talk', name: '狩獵筆記架', dialog: ['發黃嘅羊皮紙上記滿咗地、水、火、風元素相剋同光暗雙克心得。'] }
+        ],
+        anchors: [{ id: 'door_entry', x: 10, y: 19 }]
+      },
+      village_house_b: {
+        id: 'village_house_b',
+        name: '草藥師小屋',
+        mode: 'interior',
+        width: 20,
+        height: 20,
+        tileSize: 1.1,
+        chunkSize: 32,
+        loadRadiusChunks: 1,
+        safeZone: true,
+        spawnProfile: 'town',
+        lighting: 'interior_warm',
+        spawn: { x: 10, y: 18 },
+        exitReturn: { chunkMapId: 'village_200', x: 93, y: 89, facing: 1 },
+        layout: {
+          floorTile: 'wood_floor',
+          floorAltTile: 'wood_floor_alt',
+          wallTile: 'interior_wall',
+          doorTiles: [[10, 20], [11, 20]],
+          carpetRects: [{ x1: 7, y1: 7, x2: 14, y2: 13 }],
+          counterRects: [{ x1: 8, y1: 6, x2: 13, y2: 6 }],
+          shelfRects: [
+            { x1: 3, y1: 4, x2: 4, y2: 11 },
+            { x1: 17, y1: 4, x2: 18, y2: 11 }
+          ],
+          decoTiles: [[3, 17], [18, 17], [6, 4], [15, 4]]
+        },
+        portals: [
+          { id: 'exit_house_b', x: 10, y: 20, x2: 11, y2: 20, targetChunkMapId: 'village_200', targetX: 93, targetY: 89, label: '離開草藥師小屋（返回沙風村）' }
+        ],
+        npcs: [
+          {
+            id: 'npc_house_b_herbalist',
+            name: '草藥師・莉娜',
+            spriteType: 'woman',
+            palette: { hair: '#3e5c3e', outfit: '#558b2f', skin: '#ffe0c2', accent: '#f5f5dc' },
+            x: 11,
+            y: 5,
+            facing: 'south',
+            interactionType: 'talk',
+            dialog: [
+              '唔好意思，屋企成陣草藥味，我啱啱曬好一批萬能淨化草。',
+              '沙漠仙人掌怪嘅劇毒同法老嘅混亂好難纏，旅人出門一定要袋定幾束淨化草旁身！'
+            ]
+          }
+        ],
+        interactables: [
+          { id: 'house_b_herbs', label: '乾草藥架', x: 5, y: 8, radius: 1.9, type: 'talk', name: '乾草藥架', dialog: ['木架上掛滿一束束翠綠乾燥草藥，香氣清新提神。'] }
+        ],
+        anchors: [{ id: 'door_entry', x: 10, y: 19 }]
+      },
+      cave_100: {
+        id: 'cave_100',
+        name: '幽晶洞窟（100×100）',
+        mode: 'chunked',
+        layoutType: 'cave',
+        width: 100,
+        height: 100,
+        tileSize: 1.3,
+        chunkSize: 32,
+        loadRadiusChunks: 1,
+        safeZone: false,
+        spawnProfile: 'cave',
+        encounterPool: 'cave_100',
+        lighting: 'cave_dim',
+        spawn: { x: 50, y: 90 },
+        layout: {
+          borderWidth: 3,
+          chambers: [
+            { x1: 44, y1: 82, x2: 56, y2: 94 },
+            { x1: 47, y1: 62, x2: 53, y2: 83 },
+            { x1: 34, y1: 58, x2: 53, y2: 64 },
+            { x1: 34, y1: 36, x2: 40, y2: 62 },
+            { x1: 34, y1: 36, x2: 64, y2: 42 },
+            { x1: 47, y1: 18, x2: 53, y2: 42 },
+            { x1: 42, y1: 8,  x2: 58, y2: 22 },
+            { x1: 53, y1: 68, x2: 74, y2: 74 },
+            { x1: 70, y1: 64, x2: 78, y2: 78 },
+            { x1: 20, y1: 46, x2: 34, y2: 52 },
+            { x1: 16, y1: 42, x2: 24, y2: 56 },
+            { x1: 58, y1: 24, x2: 72, y2: 30 },
+            { x1: 53, y1: 24, x2: 60, y2: 30 }
+          ],
+          waterPools: [
+            { x1: 72, y1: 65, x2: 76, y2: 67 },
+            { x1: 17, y1: 43, x2: 19, y2: 46 },
+            { x1: 43, y1: 10, x2: 45, y2: 12 },
+            { x1: 55, y1: 10, x2: 57, y2: 12 }
+          ],
+          crystals: [
+            [45, 84], [55, 84], [46, 72], [54, 72],
+            [35, 59], [35, 44], [62, 37], [44, 18], [56, 18],
+            [71, 76], [77, 76], [17, 54], [23, 54], [70, 25]
+          ],
+          pillars: [
+            [46, 87], [54, 87], [46, 15], [54, 15], [37, 48]
+          ]
+        },
+        portals: [
+          { id: 'cave_exit_to_village', type: 'enter_chunk_map', x: 50, y: 92, targetMapId: 'village_200', targetX: 100, targetY: 88, label: '離開幽晶洞窟（返回沙風村北口）' }
+        ],
+        gatherPoints: [
+          { id: 'cave_gather_crystal_east', name: '幽藍晶簇', x: 74, y: 71, kind: 'crystal', reward: { gold: 45 }, color: '#4dd0e1' },
+          { id: 'cave_gather_herb_west', name: '洞窟螢光草', x: 20, y: 49, kind: 'herb', reward: { itemId: 'herb', qty: 1, itemName: '萬能淨化草' }, color: '#69f0ae' },
+          { id: 'cave_gather_crystal_ne', name: '回復晶露', x: 68, y: 27, kind: 'crystal', reward: { itemId: 'potion', qty: 1, itemName: '生命藥水' }, color: '#b388ff' }
+        ],
+        chests: [
+          { id: 'cave_100_deep_chest', name: '洞窟深處古寶箱', x: 50, y: 12, reward: { gold: 120, sealCards: 2 } }
+        ],
+        npcs: [],
+        interactables: [],
+        anchors: [
+          { id: 'cave_entrance', x: 50, y: 90 },
+          { id: 'deep_boss_reserved', x: 50, y: 15 },
+          { id: 'deep_chest', x: 50, y: 12 }
+        ]
+      },
+      overworld_300: {
+        id: 'overworld_300',
+        name: '風沙草原野外（300×300）',
+        mode: 'chunked',
+        layoutType: 'overworld',
+        width: 300,
+        height: 300,
+        tileSize: 1.3,
+        chunkSize: 32,
+        loadRadiusChunks: 1,
+        safeZone: false,
+        spawnProfile: 'field',
+        encounterPool: 'overworld_300',
+        spawn: { x: 43, y: 150 },
+        layout: {
+          borderWidth: 3,
+          roadY: 150,
+          roadHalfWidth: 2,
+          roadXStart: 38,
+          roadXEnd: 262,
+          northBranchX: 150,
+          northBranchYStart: 40,
+          lakes: [
+            { x1: 108, y1: 82, x2: 132, y2: 116 },
+            { x1: 178, y1: 182, x2: 210, y2: 214 }
+          ],
+          forestZones: [
+            { x1: 158, y1: 58, x2: 224, y2: 124 },
+            { x1: 68, y1: 178, x2: 136, y2: 238 }
+          ],
+          desertEdgeX: 108
+        },
+        portals: [
+          { id: 'ow_west_to_village', type: 'enter_chunk_map', x: 40, y: 150, targetMapId: 'village_200', targetX: 112, targetY: 100, label: '返回【沙風村】東村口' },
+          { id: 'ow_east_to_city', type: 'enter_chunk_map', x: 260, y: 150, targetMapId: 'city_300', targetX: 150, targetY: 224, label: '進入【王都・風城（300×300）】南城門' },
+          { id: 'ow_north_to_cave', type: 'enter_chunk_map', x: 150, y: 42, targetMapId: 'cave_100', targetX: 50, targetY: 90, label: '山路捷徑・進入【幽晶洞窟】' }
+        ],
+        gatherPoints: [
+          { id: 'ow_gather_1', name: '草原野薄荷', x: 78, y: 147, kind: 'herb', reward: { itemId: 'herb', qty: 1, itemName: '萬能淨化草' }, color: '#69f0ae' },
+          { id: 'ow_gather_2', name: '路邊沙晶礦', x: 116, y: 153, kind: 'crystal', reward: { gold: 40 }, color: '#4dd0e1' },
+          { id: 'ow_gather_3', name: '湖畔露水草', x: 138, y: 112, kind: 'herb', reward: { itemId: 'potion', qty: 1, itemName: '生命藥水' }, color: '#81c784' },
+          { id: 'ow_gather_4', name: '林間古錢袋', x: 184, y: 146, kind: 'crystal', reward: { gold: 55 }, color: '#ffd54f' },
+          { id: 'ow_gather_5', name: '城郊回復花', x: 234, y: 153, kind: 'herb', reward: { itemId: 'potion', qty: 1, itemName: '生命藥水' }, color: '#b388ff' }
+        ],
+        chests: [],
+        npcs: [],
+        interactables: [],
+        anchors: [
+          { id: 'village_gate', x: 40, y: 150 },
+          { id: 'crossroads', x: 150, y: 150 },
+          { id: 'city_gate', x: 260, y: 150 },
+          { id: 'cave_shortcut', x: 150, y: 42 }
+        ]
+      },
+      city_300: {
+        id: 'city_300',
+        name: '王都・風城（300×300）',
+        mode: 'chunked',
+        layoutType: 'city',
+        width: 300,
+        height: 300,
+        tileSize: 1.3,
+        chunkSize: 32,
+        loadRadiusChunks: 1,
+        safeZone: true,
+        spawnProfile: 'town',
+        spawn: { x: 150, y: 224 },
+        layout: {
+          borderWidth: 3,
+          wallRect: { x1: 70, y1: 70, x2: 230, y2: 230 },
+          wallThickness: 3,
+          gateSouth: { x1: 147, x2: 153 },
+          plazaRect: { x1: 136, y1: 136, x2: 164, y2: 164 },
+          fountainRect: { x1: 149, y1: 149, x2: 151, y2: 151 },
+          mainRoads: [
+            { x1: 147, y1: 74, x2: 153, y2: 232 },
+            { x1: 74, y1: 147, x2: 226, y2: 153 }
+          ],
+          buildings: [
+            { id: 'b_city_shop', x1: 126, y1: 156, x2: 136, y2: 164, doorX: 132, doorY: 164, tile: 'shop_wall' },
+            { id: 'b_city_house_a', x1: 164, y1: 156, x2: 174, y2: 164, doorX: 168, doorY: 164, tile: 'house_wall' },
+            { id: 'b_city_house_b', x1: 164, y1: 136, x2: 174, y2: 144, doorX: 168, doorY: 144, tile: 'house_wall' },
+            { id: 'b_city_guild', x1: 124, y1: 126, x2: 138, y2: 138, doorX: 131, doorY: 138, tile: 'guild_wall' },
+            { id: 'b_city_dorm', x1: 106, y1: 128, x2: 118, y2: 138, doorX: 112, doorY: 138, tile: 'dorm_wall' },
+            { id: 'b_city_tavern', x1: 164, y1: 118, x2: 178, y2: 130, doorX: 171, doorY: 130, tile: 'tavern_wall' }
+          ],
+          gardenZones: [
+            { x1: 184, y1: 86, x2: 218, y2: 136 },
+            { x1: 84, y1: 166, x2: 116, y2: 214 }
+          ]
+        },
+        portals: [
+          { id: 'c_south_to_overworld', type: 'enter_chunk_map', x: 150, y: 229, targetMapId: 'overworld_300', targetX: 256, targetY: 150, label: '南城門・離開王都前往【野外】' },
+          { id: 'c_enter_shop', type: 'enter_interior', x: 132, y: 164, targetMapId: 'city_item_shop', returnChunkMapId: 'city_300', returnX: 132, returnY: 166, label: '進入【王都風華道具店】' },
+          { id: 'c_enter_house_a', type: 'enter_interior', x: 168, y: 164, targetMapId: 'city_house_a', returnChunkMapId: 'city_300', returnX: 168, returnY: 166, label: '進入【王都商賈宅邸】' },
+          { id: 'c_enter_house_b', type: 'enter_interior', x: 168, y: 144, targetMapId: 'city_house_b', returnChunkMapId: 'city_300', returnX: 168, returnY: 146, label: '進入【旅人學舍民居】' },
+          { id: 'c_reserved_guild', type: 'reserved_portal', x: 131, y: 138, label: '冒險者公會（籌備中）', message: '🏛️ 冒險者公會正在籌備中，將於 B.2.3 開放轉職與公會設施！' },
+          { id: 'c_reserved_dorm', type: 'reserved_portal', x: 112, y: 138, label: '旅人宿舍（籌備中）', message: '🛏️ 旅人宿舍正在籌備中，將於 B.2.3 開放休息與寵物寄宿！' },
+          { id: 'c_reserved_tavern', type: 'reserved_portal', x: 171, y: 130, label: '星光酒館（籌備中）', message: '🍺 星光酒館正在籌備中，將於 B.2.3 開放夥伴招募與情報！' }
+        ],
+        npcs: [
+          {
+            id: 'npc_city_guard', name: '城門衛兵・雷奧', spriteType: 'man',
+            palette: { hair: '#37474f', outfit: '#3949ab', skin: '#ecc098', accent: '#ffd54f' },
+            x: 148, y: 222, facing: 'south', interactionType: 'talk',
+            dialog: ['歡迎來到王都・風城！城內為安全區，可以安心採購補給同逛街。', '一直向北行就到中央噴泉廣場，東西兩側係商業區同住宅區。']
+          },
+          {
+            id: 'npc_city_scholar', name: '老學者・賽門', spriteType: 'elderA',
+            palette: { hair: '#eceff1', outfit: '#5c4d7d', skin: '#f5d4bc', accent: '#d4af37' },
+            x: 146, y: 152, facing: 'east', interactionType: 'talk',
+            dialog: ['中央噴泉引自北方雪山融水，建城至今已經三百年了。', '西北邊嗰棟係籌備中嘅冒險者公會，好快就會對旅人開放！']
+          },
+          {
+            id: 'npc_city_lady', name: '貴婦・海倫', spriteType: 'elderB',
+            palette: { hair: '#cfd8dc', outfit: '#7b3f61', skin: '#ffdbb8', accent: '#f48fb1' },
+            x: 154, y: 152, facing: 'west', interactionType: 'talk',
+            dialog: ['呢度嘅噴泉風水好好，黃昏嚟散步特別寫意。', '如果你要去西面沙風村，記得喺道具店備足藥水。']
+          },
+          {
+            id: 'npc_city_vendor', name: '花販・貝拉', spriteType: 'woman',
+            palette: { hair: '#8d5524', outfit: '#e67e22', skin: '#ffe0c2', accent: '#fff8e1' },
+            x: 154, y: 145, facing: 'south', interactionType: 'talk',
+            dialog: ['新鮮摘嘅風城太陽花！東北角嘅花園區開得最靚喇！']
+          },
+          {
+            id: 'npc_city_smith', name: '鐵匠・格倫', spriteType: 'man',
+            palette: { hair: '#212121', outfit: '#6d4c41', skin: '#d9a070', accent: '#ff7043' },
+            x: 144, y: 157, facing: 'south', interactionType: 'talk',
+            dialog: ['我啲武器暫時未開張，但等公會起好，我一定第一個擺攤！']
+          },
+          {
+            id: 'npc_city_kid_a', name: '跑腿小童・米奇', spriteType: 'childA',
+            palette: { hair: '#5d4037', outfit: '#0288d1', skin: '#ffdbb8', accent: '#455a64' },
+            x: 147, y: 144, facing: 'south', interactionType: 'talk',
+            dialog: ['我每日都喺廣場幫商會送貨，大城真係大到行極都行唔完！']
+          },
+          {
+            id: 'npc_city_kid_b', name: '小畫家・莉莉', spriteType: 'childB',
+            palette: { hair: '#795548', outfit: '#26a69a', skin: '#ffe0c2', accent: '#ffe082' },
+            x: 152, y: 157, facing: 'north', interactionType: 'talk',
+            dialog: ['我好鍾意畫中央噴泉同飛過嘅白鴿，大個要畫遍全大陸！']
+          },
+          {
+            id: 'npc_city_citizen_m', name: '市民・安東', spriteType: 'man',
+            palette: { hair: '#4e342e', outfit: '#2e7d32', skin: '#f2c6a0', accent: '#8d6e63' },
+            x: 150, y: 184, facing: 'south', interactionType: 'talk',
+            dialog: ['由南城門行入來呢條主街好闊落，商隊馬車每日都會經過。']
+          },
+          {
+            id: 'npc_city_citizen_w', name: '旅行詩人・菲奧娜', spriteType: 'woman',
+            palette: { hair: '#3e2723', outfit: '#5e35b1', skin: '#ffdbb8', accent: '#ffd54f' },
+            x: 145, y: 165, facing: 'east', interactionType: 'talk',
+            dialog: ['星光酒館遲啲重開之後，我就要喺入面唱我寫嘅英雄歌謠！']
+          }
+        ],
+        interactables: [],
+        anchors: [
+          { id: 'south_gate', x: 150, y: 229 },
+          { id: 'plaza_center', x: 150, y: 150 },
+          { id: 'guild_reserved', x: 131, y: 138 },
+          { id: 'tavern_reserved', x: 171, y: 130 },
+          { id: 'dorm_reserved', x: 112, y: 138 }
+        ]
+      },
+      city_item_shop: {
+        id: 'city_item_shop',
+        templateId: 'item_shop_interior',
+        name: '王都風華道具店',
+        spawn: { x: 10, y: 18 },
+        exitReturn: { chunkMapId: 'city_300', x: 132, y: 166 },
+        portals: [
+          { id: 'exit_city_shop', x: 10, y: 20, x2: 11, y2: 20, targetChunkMapId: 'city_300', targetX: 132, targetY: 166, label: '離開道具店（返回王都）' }
+        ],
+        npcs: [
+          {
+            id: 'npc_city_shopkeeper',
+            name: '王都店長・艾蓮娜',
+            spriteType: 'woman',
+            palette: { hair: '#4a148c', outfit: '#1565c0', skin: '#ffdbb8', accent: '#ffd54f' },
+            x: 10, y: 5, facing: 'south', interactionType: 'shop', shopId: 'village_item_shop',
+            dialog: ['歡迎光臨王都風華道具店！旅人需要藥水、麵包定封印卡？', '本店同沙風村共用王國商會貨源，價錢公道童叟無欺！']
+          }
+        ]
+      },
+      city_house_a: {
+        id: 'city_house_a',
+        name: '王都商賈宅邸',
+        mode: 'interior',
+        width: 20,
+        height: 20,
+        tileSize: 1.1,
+        chunkSize: 32,
+        loadRadiusChunks: 1,
+        safeZone: true,
+        spawnProfile: 'town',
+        lighting: 'interior_warm',
+        spawn: { x: 10, y: 18 },
+        exitReturn: { chunkMapId: 'city_300', x: 168, y: 166 },
+        layout: {
+          wallTile: 'interior_wall', floorTile: 'wood_floor', floorAltTile: 'wood_floor_alt',
+          counterRects: [{ x1: 6, y1: 6, x2: 14, y2: 6 }],
+          shelfRects: [{ x1: 3, y1: 3, x2: 5, y2: 3 }, { x1: 15, y1: 3, x2: 17, y2: 3 }],
+          carpetRects: [{ x1: 8, y1: 8, x2: 12, y2: 16 }],
+          doorTiles: [[10, 20], [11, 20]],
+          decoTiles: [[3, 10], [17, 10]]
+        },
+        portals: [
+          { id: 'exit_city_house_a', x: 10, y: 20, x2: 11, y2: 20, targetChunkMapId: 'city_300', targetX: 168, targetY: 166, label: '離開商賈宅邸（返回王都）' }
+        ],
+        npcs: [
+          {
+            id: 'npc_city_house_a_owner',
+            name: '商會長・亨利',
+            spriteType: 'elderA',
+            palette: { hair: '#b0bec5', outfit: '#283593', skin: '#f5d0b5', accent: '#ffb300' },
+            x: 10, y: 8, facing: 'south', interactionType: 'talk',
+            dialog: ['能穿過風沙草原嚟到王都，你哋果然係實力唔錯嘅旅人。', '等日後商隊全面通車，王都嘅交易所就會更加繁榮。']
+          }
+        ],
+        interactables: []
+      },
+      city_house_b: {
+        id: 'city_house_b',
+        name: '旅人學舍民居',
+        mode: 'interior',
+        width: 20,
+        height: 20,
+        tileSize: 1.1,
+        chunkSize: 32,
+        loadRadiusChunks: 1,
+        safeZone: true,
+        spawnProfile: 'town',
+        lighting: 'interior_warm',
+        spawn: { x: 10, y: 18 },
+        exitReturn: { chunkMapId: 'city_300', x: 168, y: 146 },
+        layout: {
+          wallTile: 'interior_wall', floorTile: 'wood_floor', floorAltTile: 'wood_floor_alt',
+          counterRects: [{ x1: 7, y1: 6, x2: 13, y2: 6 }],
+          shelfRects: [{ x1: 3, y1: 3, x2: 7, y2: 3 }, { x1: 13, y1: 3, x2: 17, y2: 3 }],
+          carpetRects: [{ x1: 9, y1: 9, x2: 11, y2: 16 }],
+          doorTiles: [[10, 20], [11, 20]],
+          decoTiles: [[4, 14], [16, 14]]
+        },
+        portals: [
+          { id: 'exit_city_house_b', x: 10, y: 20, x2: 11, y2: 20, targetChunkMapId: 'city_300', targetX: 168, targetY: 146, label: '離開旅人學舍（返回王都）' }
+        ],
+        npcs: [
+          {
+            id: 'npc_city_house_b_owner',
+            name: '紀錄官・克拉拉',
+            spriteType: 'elderB',
+            palette: { hair: '#cfd8dc', outfit: '#2e7d32', skin: '#ffdbb8', accent: '#ffe082' },
+            x: 10, y: 8, facing: 'south', interactionType: 'talk',
+            dialog: ['我喺度記錄每位冒險者走過嘅城鎮同洞窟。', '沙風村、幽晶洞窟同王都・風城嘅主路已經全部貫通喇！']
+          }
+        ],
+        interactables: []
       }
     }
   }

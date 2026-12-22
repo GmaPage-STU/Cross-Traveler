@@ -483,8 +483,8 @@ export function getUnitGrowthRates(unit) {
   return sys.petRaceGrowthRates?.default || { vit: 2.5, str: 2.5, tgh: 2.5, spd: 2.0, mag: 2.0 };
 }
 
-export function rollPetIndividualVariance(rng = Math.random) {
-  const range = GAME_RULES.statSystem?.petVarianceRange || { min: -2, max: 2 };
+export function rollPetIndividualVariance(rng = Math.random, rangeOverride = null) {
+  const range = rangeOverride || GAME_RULES.statSystem?.petVarianceRange || { min: -2, max: 2 };
   const span = Math.max(0, (range.max - range.min) + 1);
   const variance = {};
   for (const k of STAT_KEYS) {

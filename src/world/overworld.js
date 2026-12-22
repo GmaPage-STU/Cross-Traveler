@@ -5,7 +5,27 @@ import { hooks } from '../core/hooks.js';
 import { SHARED_PERSISTENT_TEXTURES, gameState, owJoystick, owKeys, qualityState, rt, syncActivePetToBag } from '../core/state.js';
 import { createAnimatedBillboardUnit, createSoftGlowSprite } from '../scene/sprites.js';
 import {TARGET_CAM_LOOK, applyQualityTierToScene, disposeZoneGroupResources, flushPendingQualityDowngrade, getBattleBaseCamPos, triggerCameraShake, updateDevFpsHud, LIGHT_CALIBRATION } from '../scene/threeScene.js';
-import { disposeChunkMap, getMapDef, initChunkMap, isChunkMapActive, isWorldPosWalkable, updateChunkMapAtTile, worldToMapTile } from './mapEngine.js';
+import { disposeChunkMap, getActiveChunkMapDef, getMapDef, getMapTileType, initChunkMap, isChunkMapActive, isWorldPosWalkable, updateChunkMapAtTile, mapTileToWorld, worldToMapTile } from './mapEngine.js';
+import {
+  initSpawnManager,
+  updateSpawnManager,
+  removeSpawnedEnemyById,
+  setSpawnedEnemyCooldown,
+  disposeSpawnManager,
+  getSpawnedEnemies,
+  getSpawnManagerStats,
+  spawnDebugEliteNearPlayer
+} from './spawnManager.js';
+import {
+  initInteriorEntities,
+  updateInteriorEntities,
+  disposeInteriorEntities,
+  getInteriorStats,
+  triggerCaveGather,
+  triggerCaveChest,
+  isGatherPointCollected
+} from './interiorManager.js';
+import { generateRandomEncounter } from '../battle/encounterGen.js';
 
 export function getActiveZoneMap() {
   return GAME_DATA.world.zones[gameState.zone]?.map || OVERWORLD_MAP;
@@ -313,6 +333,100 @@ export function initOverworldMap() {
   rt.owWaterMesh.receiveShadow = true;
   rt.desertZoneGroup.add(rt.owWaterMesh);
 
+  // B.2.2c1: 荒漠營地道具店建築入口（純幾何＋既有光源，不增加任何 PointLight）
+  const desertBuildings = GAME_DATA.world.zones.desert.buildings || [];
+  rt.owShopEntrances = [];
+  desertBuildings.forEach((bldg) => {
+    const bPos = gridToWorld(bldg.gridCol, bldg.gridRow);
+    const dPos = gridToWorld(bldg.doorCol, bldg.doorRow);
+    const shopGrp = new THREE.Group();
+    shopGrp.name = bldg.id;
+
+    const wallMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(OW_TILE_SIZE * 1.12, 1.55, OW_TILE_SIZE * 1.02),
+      new THREE.MeshStandardMaterial({ color: 0x8d5b36, roughness: 0.85, metalness: 0.0 })
+    );
+    wallMesh.position.set(bPos.x, 0.78, bPos.z);
+    wallMesh.castShadow = true;
+    wallMesh.receiveShadow = true;
+    shopGrp.add(wallMesh);
+
+    const roofMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(OW_TILE_SIZE * 1.32, 0.36, OW_TILE_SIZE * 1.24),
+      new THREE.MeshStandardMaterial({ color: 0xa63a2b, roughness: 0.78, metalness: 0.0 })
+    );
+    roofMesh.position.set(bPos.x, 1.68, bPos.z);
+    roofMesh.castShadow = true;
+    shopGrp.add(roofMesh);
+
+    const doorFrame = new THREE.Mesh(
+      new THREE.BoxGeometry(0.62, 0.96, 0.14),
+      new THREE.MeshStandardMaterial({ color: 0x3e2723, roughness: 0.75, emissive: 0x6d4c1c, emissiveIntensity: 0.45 })
+    );
+    doorFrame.position.set(bPos.x, 0.48, bPos.z + OW_TILE_SIZE * 0.52);
+    shopGrp.add(doorFrame);
+
+    const signBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(0.95, 0.24, 0.12),
+      new THREE.MeshStandardMaterial({ color: 0xffd54f, roughness: 0.6, emissive: 0x8c5a00, emissiveIntensity: 0.35 })
+    );
+    signBoard.position.set(bPos.x, 1.22, bPos.z + OW_TILE_SIZE * 0.55);
+    shopGrp.add(signBoard);
+
+    const matRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.38, 0.54, 24),
+      new THREE.MeshBasicMaterial({ color: 0xffd54f, transparent: true, opacity: 0.78, side: THREE.DoubleSide })
+    );
+    matRing.rotation.x = -Math.PI / 2;
+    matRing.position.set(dPos.x, 0.14, dPos.z);
+    shopGrp.add(matRing);
+
+    rt.desertZoneGroup.add(shopGrp);
+    rt.owShopEntrances.push({
+      ...bldg,
+      doorPos: dPos,
+      buildingPos: bPos,
+      matRing
+    });
+  });
+
+  // B.2.2c2: 荒漠營地西側「沙風村村口小徑」雙向傳送路牌（零新增 PointLight）
+  const vPortalCfg = GAME_DATA.world.zones.desert.villagePortal;
+  rt.owVillagePortal = null;
+  if (vPortalCfg) {
+    const vpPos = gridToWorld(vPortalCfg.gridCol, vPortalCfg.gridRow);
+    const vpGrp = new THREE.Group();
+    vpGrp.name = vPortalCfg.id;
+
+    const postMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.18, 1.35, 0.18),
+      new THREE.MeshStandardMaterial({ color: 0x6d4c41, roughness: 0.9 })
+    );
+    postMesh.position.set(vpPos.x - 0.55, 0.68, vpPos.z - 0.45);
+    vpGrp.add(postMesh);
+
+    const arrowSign = new THREE.Mesh(
+      new THREE.BoxGeometry(0.92, 0.28, 0.12),
+      new THREE.MeshStandardMaterial({ color: 0x66bb6a, roughness: 0.65, emissive: 0x2e7d32, emissiveIntensity: 0.4 })
+    );
+    arrowSign.position.set(vpPos.x - 0.55, 1.18, vpPos.z - 0.45);
+    vpGrp.add(arrowSign);
+
+    const vpRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.45, 0.66, 24),
+      new THREE.MeshBasicMaterial({ color: 0x69f0ae, transparent: true, opacity: 0.78, side: THREE.DoubleSide })
+    );
+    vpRing.rotation.x = -Math.PI / 2;
+    vpRing.position.set(vpPos.x, 0.14, vpPos.z);
+    vpGrp.add(vpRing);
+
+    rt.desertZoneGroup.add(vpGrp);
+    rt.owVillagePortal = {
+      ...vPortalCfg,
+      pos: vpPos
+    };
+  }
+
   // 由邏輯紀錄掛載荒漠區巡邏魔物與 BOSS 3D 網格（保留擊敗與位置狀態）
   const bossPos = gridToWorld(...GAME_DATA.world.zones.desert.bossGrid);
   attachZoneEnemyMeshes('desert', rt.desertZoneGroup);
@@ -606,6 +720,25 @@ export function rebuildZoneScene(targetZone) {
 }
 // 依區域套用 HD-2D 天空、霧氣與光照色調 (荒漠暖黃昏 vs 地城冷幽暗＋火把)
 export function applyZoneLighting() {
+  const cDef = isChunkMapActive() ? getActiveChunkMapDef() : null;
+  if (cDef && cDef.lighting === 'interior_warm') {
+    rt.scene.background.setHex(0x231710);
+    rt.scene.fog.color.setHex(0x231710);
+    rt.scene.fog.density = 0.008;
+    rt.hemiLight.color.setHex(0xffe9c7);
+    rt.hemiLight.groundColor.setHex(0x523622);
+    rt.dirLight.color.setHex(0xffd79a);
+    return;
+  }
+  if (cDef && cDef.lighting === 'cave_dim') {
+    rt.scene.background.setHex(0x131726);
+    rt.scene.fog.color.setHex(0x131726);
+    rt.scene.fog.density = gameState.mode === 'OVERWORLD' ? 0.024 : 0.018;
+    rt.hemiLight.color.setHex(0x7a96cc);
+    rt.hemiLight.groundColor.setHex(0x1b1e2e);
+    rt.dirLight.color.setHex(0x9eb8e8);
+    return;
+  }
   const isDun = gameState.zone === 'dungeon';
   if (isDun) {
     rt.scene.background.setHex(0x070a14);
@@ -625,12 +758,30 @@ export function applyZoneLighting() {
 }
 
 export function updateOverworldZoneHUD() {
+  const isChunk = isChunkMapActive();
+  const chunkDef = isChunk ? getActiveChunkMapDef() : null;
   const isDun = gameState.zone === 'dungeon';
   const nameEl = document.getElementById('ow-zone-name');
   const subEl = document.getElementById('ow-zone-sub');
   const warpBtn = document.getElementById('btn-ow-warp');
   const campBtn = document.getElementById('btn-ow-camp');
   const bossBtn = document.getElementById('btn-ow-boss');
+
+  if (isChunk && chunkDef) {
+    const isInterior = chunkDef.mode === 'interior';
+    const spStats = getSpawnManagerStats();
+    if (nameEl) nameEl.innerText = isInterior ? `🏠 ${chunkDef.name}` : (chunkDef.layoutType === 'city' ? `🏰 ${chunkDef.name}` : (chunkDef.layoutType === 'overworld' ? `🌿 ${chunkDef.name}` : (chunkDef.lighting === 'cave_dim' ? `🕳️ ${chunkDef.name}` : (chunkDef.safeZone ? `🏡 ${chunkDef.name}` : `🧪 ${chunkDef.name}`))));
+    if (subEl) {
+      subEl.innerHTML = isInterior
+        ? `室內安全區 ${chunkDef.width}×${chunkDef.height} · 靠近櫃檯按 [E] 交易 · 走至門口離開`
+        : `分塊串流 ${chunkDef.width}×${chunkDef.height} · 周邊敵人 ${spStats.aliveCount} 隻（精英 ${spStats.eliteCount}）`;
+    }
+    if (warpBtn) warpBtn.innerText = '☀️ 返回荒漠營地';
+    if (campBtn) campBtn.style.display = 'none';
+    if (bossBtn) bossBtn.innerText = '⚠️ 6隻伏擊測試';
+    renderBossProgressHUD();
+    return;
+  }
 
   if (nameEl) nameEl.innerText = isDun ? '🕯️ 幽暗地下遺跡' : '🏜️ 荒漠前哨營地';
   if (subEl) {
@@ -769,6 +920,46 @@ export function triggerCurrentInteraction() {
     toggleZoneShortcut();
   } else if (rt.activeInteraction.type === 'chest') {
     openDungeonChest(rt.activeInteraction.target);
+  } else if (rt.activeInteraction.type === 'enter_chunk_map') {
+    enterChunkMapZone(rt.activeInteraction.mapId, {
+      x: rt.activeInteraction.targetX,
+      y: rt.activeInteraction.targetY
+    });
+  } else if (rt.activeInteraction.type === 'exit_to_zone') {
+    exitChunkMapZone({
+      zone: rt.activeInteraction.targetZone,
+      gridCol: rt.activeInteraction.targetCol,
+      gridRow: rt.activeInteraction.targetRow
+    });
+  } else if (rt.activeInteraction.type === 'reserved_portal') {
+    soundFX.play('ui');
+    hooks.showBanner(rt.activeInteraction.message || '🌲 此區域尚未開放！');
+  } else if (rt.activeInteraction.type === 'enter_interior') {
+    const retInfo = rt.activeInteraction.returnChunkMapId
+      ? { chunkMapId: rt.activeInteraction.returnChunkMapId, x: rt.activeInteraction.returnX, y: rt.activeInteraction.returnY }
+      : { zone: gameState.zone, gridCol: rt.activeInteraction.returnCol, gridRow: rt.activeInteraction.returnRow };
+    enterInteriorMap(rt.activeInteraction.mapId, retInfo);
+  } else if (rt.activeInteraction.type === 'exit_interior') {
+    exitInteriorMap();
+  } else if (rt.activeInteraction.type === 'npc_shop') {
+    if (typeof hooks.openNpcDialog === 'function') {
+      hooks.openNpcDialog({
+        npc: rt.activeInteraction.npc,
+        mode: 'shop',
+        shopId: rt.activeInteraction.shopId
+      });
+    }
+  } else if (rt.activeInteraction.type === 'cave_gather') {
+    triggerCaveGather(rt.activeInteraction.gatherId);
+  } else if (rt.activeInteraction.type === 'cave_chest') {
+    triggerCaveChest(rt.activeInteraction.chestId);
+  } else if (rt.activeInteraction.type === 'npc_talk') {
+    if (typeof hooks.openNpcDialog === 'function') {
+      hooks.openNpcDialog({
+        npc: rt.activeInteraction.npc,
+        mode: 'talk'
+      });
+    }
   }
 }
 
@@ -852,6 +1043,10 @@ export function bindOverworldControls() {
         hooks.closeFieldBagModal();
         return;
       }
+      if (typeof hooks.isNpcDialogOpen === 'function' && hooks.isNpcDialogOpen()) {
+        hooks.closeNpcDialog();
+        return;
+      }
       if (hooks.isCampfireModalOpen()) {
         hooks.closeCampfireModal();
         return;
@@ -860,7 +1055,8 @@ export function bindOverworldControls() {
     mapKey(e.code, true);
     if (e.code === 'KeyE' && gameState.mode === 'OVERWORLD') {
       if (hooks.isVictoryModalOpen() || hooks.isFieldBagModalOpen() || hooks.isPlayerModalOpen() || hooks.isPetModalOpen() || hooks.isPartyModalOpen() || (typeof hooks.isSettingsModalOpen === 'function' && hooks.isSettingsModalOpen())) return;
-      if (hooks.isCampfireModalOpen()) hooks.closeCampfireModal();
+      if (typeof hooks.isNpcDialogOpen === 'function' && hooks.isNpcDialogOpen()) hooks.closeNpcDialog();
+      else if (hooks.isCampfireModalOpen()) hooks.closeCampfireModal();
       else if (rt.activeInteraction) triggerCurrentInteraction();
     }
   });
@@ -889,7 +1085,7 @@ export function bindOverworldControls() {
     };
 
     joyEl.addEventListener('pointerdown', (e) => {
-      if (rt.isTransitioning || gameState.mode !== 'OVERWORLD' || hooks.isCampfireModalOpen() || hooks.isFieldBagModalOpen() || hooks.isVictoryModalOpen()) return;
+      if (rt.isTransitioning || gameState.mode !== 'OVERWORLD' || hooks.isCampfireModalOpen() || hooks.isFieldBagModalOpen() || hooks.isVictoryModalOpen() || (typeof hooks.isNpcDialogOpen === 'function' && hooks.isNpcDialogOpen())) return;
       e.preventDefault();
       owJoystick.active = true;
       owJoystick.pointerId = e.pointerId;
@@ -975,7 +1171,7 @@ export function updateOverworld(dt, rawDt, t) {
 
   // 玩家移動輸入 (隱藏式 WASD／方向鍵 ＋ 360° 虛擬搖桿；彈窗開啟或轉場中暫停並復位)
   let moveX = 0, moveZ = 0;
-  const canMove = !rt.isTransitioning && !hooks.isCampfireModalOpen() && !hooks.isFieldBagModalOpen() && !hooks.isVictoryModalOpen() && !hooks.isPlayerModalOpen() && !hooks.isPetModalOpen() && !hooks.isPartyModalOpen() && !(typeof hooks.isSettingsModalOpen === 'function' && hooks.isSettingsModalOpen());
+  const canMove = !rt.isTransitioning && !hooks.isCampfireModalOpen() && !hooks.isFieldBagModalOpen() && !hooks.isVictoryModalOpen() && !hooks.isPlayerModalOpen() && !hooks.isPetModalOpen() && !hooks.isPartyModalOpen() && !(typeof hooks.isSettingsModalOpen === 'function' && hooks.isSettingsModalOpen()) && !(typeof hooks.isNpcDialogOpen === 'function' && hooks.isNpcDialogOpen());
   if (!canMove) {
     if (owJoystick.active) resetOverworldJoystick();
   } else {
@@ -1044,9 +1240,10 @@ export function updateOverworld(dt, rawDt, t) {
   }
 
   // 更新蛇行座標、左右轉向、行走彈跳與 Y-Billboard（離隊成員保持隱藏）
+  const _isInteriorMapNow = isChunkMapActive() && getActiveChunkMapDef()?.mode === 'interior';
   rt.owPartyMembers.forEach((m, idx) => {
     const inParty = m.id === 'p1' || Boolean(rt.partyState.find(p => p.id === m.id && p.inParty !== false));
-    if (!inParty) {
+    if (!inParty || (_isInteriorMapNow && idx > 0)) {
       if (m.mesh) m.mesh.visible = false;
       return;
     }
@@ -1077,8 +1274,10 @@ export function updateOverworld(dt, rawDt, t) {
     pr.core.material.opacity = 0.36 + Math.sin(t * 3.8) * 0.14;
   });
 
+  const activeChunkForTorch = isChunkMapActive() ? getActiveChunkMapDef() : null;
+  const isCaveDim = Boolean(activeChunkForTorch && activeChunkForTorch.lighting === 'cave_dim');
   if (rt.playerTorchLight && rt.playerTorchFlame) {
-    if (isDun) {
+    if (isDun || isCaveDim) {
       const torchX = pPos.x + (leader.facing > 0 ? 0.52 : -0.52);
       const torchZ = pPos.z + 0.25;
       rt.playerTorchLight.position.set(torchX, 1.55, torchZ);
@@ -1094,12 +1293,21 @@ export function updateOverworld(dt, rawDt, t) {
     }
   }
 
-  rt.isNearCampfire = !isDun && (Math.hypot(pPos.x - rt.owCampfirePos.x, pPos.z - rt.owCampfirePos.z) < 2.95);
+  const activeChunk = isChunkMapActive() ? getActiveChunkMapDef() : null;
+  const isInterior = Boolean(activeChunk && activeChunk.mode === 'interior');
+  rt.isNearCampfire = !activeChunk && !isDun && (Math.hypot(pPos.x - rt.owCampfirePos.x, pPos.z - rt.owCampfirePos.z) < 2.95);
   rt.activeInteraction = null;
   let promptMsg = '';
   let promptCls = '';
 
-  if (rt.isNearCampfire) {
+  if (activeChunk) {
+    const intHit = updateInteriorEntities(rawDt, t, pPos);
+    if (intHit) {
+      rt.activeInteraction = intHit;
+      promptMsg = intHit.promptMsg || '';
+      promptCls = intHit.promptCls || '';
+    }
+  } else if (rt.isNearCampfire) {
     rt.activeInteraction = { type: 'campfire' };
     promptMsg = '🔥 營火暖光安全區：點擊或按 [E] 開啟營火營地（免費回HP · 補魔 $1/點 · 換水晶 · 買封印卡）';
   } else if (!isDun && Math.hypot(pPos.x - rt.owDesertPortalPos.x, pPos.z - rt.owDesertPortalPos.z) < 2.15) {
@@ -1115,6 +1323,27 @@ export function updateOverworld(dt, rawDt, t) {
     if (nearChest) {
       rt.activeInteraction = { type: 'chest', target: nearChest };
       promptMsg = '🎁 發現古代遺跡寶箱：點擊或按 [E] 開啟領取寶藏！';
+      promptCls = 'prompt-chest';
+    }
+  } else if (!isDun && rt.owVillagePortal && Math.hypot(pPos.x - rt.owVillagePortal.pos.x, pPos.z - rt.owVillagePortal.pos.z) < 1.95) {
+    rt.activeInteraction = {
+      type: 'enter_chunk_map',
+      mapId: rt.owVillagePortal.targetMapId,
+      targetX: rt.owVillagePortal.targetX,
+      targetY: rt.owVillagePortal.targetY
+    };
+    promptMsg = `🏡 ${rt.owVillagePortal.name}：點擊或按 [E] 前往【沙風村】`;
+    promptCls = 'prompt-portal';
+  } else if (!isDun && Array.isArray(rt.owShopEntrances)) {
+    const nearShop = rt.owShopEntrances.find(b => Math.hypot(pPos.x - b.doorPos.x, pPos.z - b.doorPos.z) < 1.85);
+    if (nearShop) {
+      rt.activeInteraction = {
+        type: 'enter_interior',
+        mapId: nearShop.targetMapId,
+        returnCol: nearShop.doorCol,
+        returnRow: nearShop.doorRow
+      };
+      promptMsg = `🏠 ${nearShop.name}：點擊或按 [E] 進入店內（購買補給與封印卡）`;
       promptCls = 'prompt-chest';
     }
   }
@@ -1136,17 +1365,40 @@ export function updateOverworld(dt, rawDt, t) {
     promptEl.classList.remove('prompt-portal', 'prompt-chest');
     if (promptCls) promptEl.classList.add(promptCls);
     if (promptTextEl && promptMsg) promptTextEl.innerText = promptMsg;
-    promptEl.classList.toggle('visible', Boolean(rt.activeInteraction) && !rt.isTransitioning && !hooks.isCampfireModalOpen() && !hooks.isFieldBagModalOpen() && !hooks.isVictoryModalOpen());
+    promptEl.classList.toggle('visible', Boolean(rt.activeInteraction) && !rt.isTransitioning && !hooks.isCampfireModalOpen() && !hooks.isFieldBagModalOpen() && !hooks.isVictoryModalOpen() && !(typeof hooks.isNpcDialogOpen === 'function' && hooks.isNpcDialogOpen()));
   }
 
-  const gPos = worldToGrid(pPos.x, pPos.z);
   const coordEl = document.getElementById('ow-coord-label');
-  if (coordEl) coordEl.innerText = `(${gPos.col}, ${gPos.row})`;
+  if (isChunkMapActive()) {
+    const cDef = getActiveChunkMapDef();
+    const tPos = worldToMapTile(cDef, pPos.x, pPos.z);
+    if (coordEl) coordEl.innerText = `(${tPos.x}, ${tPos.y})`;
+    const subEl = document.getElementById('ow-zone-sub');
+    if (subEl && cDef) {
+      if (cDef.mode === 'interior') {
+        subEl.innerText = `室內安全區 ${cDef.width}×${cDef.height} · 敵人 0 隻`;
+      } else if (cDef.safeZone) {
+        subEl.innerText = `${cDef.layoutType === 'city' ? '王都' : '村莊'}安全區 ${cDef.width}×${cDef.height} · 敵人 0 隻`;
+      } else {
+        const spStats = getSpawnManagerStats();
+        subEl.innerText = `分塊 ${cDef.width}×${cDef.height} · 敵人 ${spStats.aliveCount} 隻（精英 ${spStats.eliteCount}）`;
+      }
+    }
+  } else {
+    const gPos = worldToGrid(pPos.x, pPos.z);
+    if (coordEl) coordEl.innerText = `(${gPos.col}, ${gPos.row})`;
+  }
   const goldEl = document.getElementById('ow-gold-count');
   if (goldEl) goldEl.innerText = `$${gameState.gold}`;
   const cardEl = document.getElementById('ow-card-count');
   if (cardEl) cardEl.innerText = gameState.sealCards;
 
+  // B.2.2b: 分塊大地圖走 spawnManager；舊 15×15 兩區維持固定巡邏與 Boss 零改動
+  if (isChunkMapActive()) {
+    updateSpawnManager(dt, rawDt, t, pPos, (spawnedEn) => {
+      triggerEncounter(spawnedEn);
+    });
+  } else {
   // 更新當前區域巡邏魔物與 BOSS 行為、朝向與遇敵碰撞
   const activeBossRing = isDun ? rt.owPharaohAuraRing : rt.owBossAuraRing;
   rt.owEnemies.forEach(en => {
@@ -1198,12 +1450,41 @@ export function updateOverworld(dt, rawDt, t) {
       triggerEncounter(en);
     }
   });
+  }
 
   if (!rt.isTransitioning && leader) {
-    rt.desiredCamPos.set(pPos.x, 8.8, pPos.z + 12.6);
-    rt.desiredCamLook.set(pPos.x, 0.55, pPos.z - 0.35);
-    rt.dirLight.position.set(pPos.x - 8.5, 13.5, pPos.z + 8.5);
-    rt.dirLight.target.position.set(pPos.x, 0, pPos.z);
+    if (isInterior) {
+      const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+      const isPortrait = aspect < 0.75;
+      const targetFov = isPortrait ? 54 : 36;
+      if (rt.camera && Math.abs(rt.camera.fov - targetFov) > 0.2) {
+        rt.camera.fov = targetFov;
+        rt.camera.updateProjectionMatrix();
+      }
+      const ts = Number(activeChunk.tileSize || 1.1);
+      const cx = ((activeChunk.width - 1) * ts) / 2;
+      const cz = ((activeChunk.height - 1) * ts) / 2;
+      if (isPortrait) {
+        rt.desiredCamPos.set(cx, 38.0, cz + 35.0);
+        rt.desiredCamLook.set(cx, 0.2, cz + 0.8);
+      } else {
+        const dx = (pPos.x - cx) * 0.12;
+        const dz = (pPos.z - cz) * 0.08;
+        rt.desiredCamPos.set(cx + dx, 24.5, cz + 21.5 + dz);
+        rt.desiredCamLook.set(cx + dx * 0.6, 0.2, cz + 0.4);
+      }
+      rt.dirLight.position.set(cx - 4.5, 16.5, cz + 7.5);
+      rt.dirLight.target.position.set(cx, 0, cz);
+    } else {
+      if (rt.camera && Math.abs(rt.camera.fov - 30) > 0.2 && gameState.mode === 'OVERWORLD') {
+        rt.camera.fov = 30;
+        rt.camera.updateProjectionMatrix();
+      }
+      rt.desiredCamPos.set(pPos.x, 8.8, pPos.z + 12.6);
+      rt.desiredCamLook.set(pPos.x, 0.55, pPos.z - 0.35);
+      rt.dirLight.position.set(pPos.x - 8.5, 13.5, pPos.z + 8.5);
+      rt.dirLight.target.position.set(pPos.x, 0, pPos.z);
+    }
   }
 
   renderOverworldMinimap();
@@ -1213,6 +1494,127 @@ export function renderOverworldMinimap() {
   const canvas = document.getElementById('minimap-canvas');
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
+  if (isChunkMapActive()) {
+    const cDef = getActiveChunkMapDef();
+    const leader = rt.owPartyMembers[0];
+    if (!cDef || !leader) return;
+    if (cDef.mode === 'interior') {
+      const w = cDef.width || 20;
+      const h = cDef.height || 20;
+      const cell = canvas.width / Math.max(w, h);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      for (let ty = 1; ty <= h; ty++) {
+        for (let tx = 1; tx <= w; tx++) {
+          const tKey = getMapTileType(cDef, tx, ty);
+          ctx.fillStyle =
+            tKey === 'interior_wall' || tKey === 'wall' ? '#4a3525' :
+            tKey === 'counter' ? '#6e4524' :
+            tKey === 'shelf' ? '#8c5e35' :
+            tKey === 'carpet' ? '#9e3b33' :
+            tKey === 'door_mat' ? '#4dd0e1' :
+            tKey === 'deco' ? '#4d7c4a' : '#b08456';
+          ctx.fillRect((tx - 1) * cell, (ty - 1) * cell, Math.ceil(cell), Math.ceil(cell));
+        }
+      }
+      (cDef.npcs || []).forEach((npc) => {
+        ctx.fillStyle = '#ffd54f';
+        ctx.fillRect((npc.x - 1) * cell, (npc.y - 1) * cell, Math.max(4, cell * 1.2), Math.max(4, cell * 1.2));
+      });
+      const pt = worldToMapTile(cDef, leader.mesh.position.x, leader.mesh.position.z);
+      ctx.fillStyle = '#00e5ff';
+      ctx.fillRect((pt.x - 1) * cell, (pt.y - 1) * cell, Math.max(4, cell * 1.2), Math.max(4, cell * 1.2));
+      return;
+    }
+    const pTile = worldToMapTile(cDef, leader.mesh.position.x, leader.mesh.position.z);
+    const viewSpan = 31;
+    const half = Math.floor(viewSpan / 2);
+    const cell = canvas.width / viewSpan;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    for (let dy = -half; dy <= half; dy++) {
+      for (let dx = -half; dx <= half; dx++) {
+        const tx = pTile.x + dx;
+        const ty = pTile.y + dy;
+        const tKey = getMapTileType(cDef, tx, ty);
+        ctx.fillStyle =
+          tKey === 'wall' ? '#3d3024' :
+          tKey === 'shop_wall' ? '#c65a3c' :
+          tKey === 'house_wall' ? '#8d5b36' :
+          tKey === 'plaza_stone' ? '#d9c6a3' :
+          tKey === 'door_mat' ? '#4dd0e1' :
+          tKey === 'fence' ? '#6d4c41' :
+          tKey === 'well' ? '#546e7a' :
+          tKey === 'farmland' ? '#6b5335' :
+          tKey === 'crop' ? '#689f38' :
+          tKey === 'obstacle' ? '#6b5e50' :
+          tKey === 'road' ? '#bfa67a' :
+          tKey === 'deco' ? '#4d7c4a' :
+          tKey === 'cave_wall' ? '#1b1e2b' :
+          tKey === 'cave_floor' ? '#565c73' :
+          tKey === 'cave_floor_alt' ? '#494f63' :
+          tKey === 'cave_water' ? '#2979a8' :
+          tKey === 'cave_crystal' ? '#4dd0e1' :
+          tKey === 'grass' ? '#6c9152' :
+          tKey === 'grass_alt' ? '#5d8045' :
+          tKey === 'tree' ? '#2e5c34' :
+          tKey === 'city_wall' ? '#5f5b54' :
+          tKey === 'city_stone' ? '#d1ccc0' :
+          tKey === 'guild_wall' ? '#455a64' :
+          tKey === 'tavern_wall' ? '#8d4f32' :
+          tKey === 'dorm_wall' ? '#6d5e72' :
+          tKey === 'fountain' ? '#4fc3f7' :
+          tKey === 'garden_flower' ? '#e57373' :
+          tKey === 'water' ? '#1e88e5' :
+          tKey === 'ground_alt' ? '#8c744c' : '#9e8459';
+        ctx.fillRect((dx + half) * cell, (dy + half) * cell, Math.ceil(cell), Math.ceil(cell));
+      }
+    }
+    if (Array.isArray(cDef.npcs)) {
+      cDef.npcs.forEach((npc) => {
+        const dx = npc.x - pTile.x;
+        const dy = npc.y - pTile.y;
+        if (Math.abs(dx) <= half && Math.abs(dy) <= half) {
+          ctx.fillStyle = '#ffd54f';
+          ctx.fillRect((dx + half) * cell, (dy + half) * cell, Math.max(3, cell), Math.max(3, cell));
+        }
+      });
+    }
+    if (Array.isArray(cDef.gatherPoints)) {
+      cDef.gatherPoints.forEach((gp) => {
+        if (isGatherPointCollected(gp.id)) return;
+        const dx = gp.x - pTile.x;
+        const dy = gp.y - pTile.y;
+        if (Math.abs(dx) <= half && Math.abs(dy) <= half) {
+          ctx.fillStyle = gp.color || '#4dd0e1';
+          ctx.fillRect((dx + half) * cell, (dy + half) * cell, Math.max(3, cell), Math.max(3, cell));
+        }
+      });
+    }
+    if (Array.isArray(cDef.chests)) {
+      cDef.chests.forEach((ch) => {
+        if (gameState.openedChests && gameState.openedChests[ch.id]) return;
+        const dx = ch.x - pTile.x;
+        const dy = ch.y - pTile.y;
+        if (Math.abs(dx) <= half && Math.abs(dy) <= half) {
+          ctx.fillStyle = '#ffca28';
+          ctx.fillRect((dx + half) * cell, (dy + half) * cell, Math.max(4, cell * 1.2), Math.max(4, cell * 1.2));
+        }
+      });
+    }
+    const spawned = getSpawnedEnemies();
+    spawned.forEach((en) => {
+      const et = worldToMapTile(cDef, en.pos.x, en.pos.z);
+      const rx = et.x - pTile.x + half;
+      const ry = et.y - pTile.y + half;
+      if (rx < 0 || ry < 0 || rx >= viewSpan || ry >= viewSpan) return;
+      ctx.fillStyle = en.isElite ? '#ffd54f' : '#ff1744';
+      const sz = en.isElite ? Math.max(4, cell * 1.4) : Math.max(3, cell * 1.1);
+      ctx.fillRect((rx + 0.5) * cell - sz / 2, (ry + 0.5) * cell - sz / 2, sz, sz);
+    });
+    ctx.fillStyle = '#00e5ff';
+    const psz = Math.max(4, cell * 1.3);
+    ctx.fillRect((half + 0.5) * cell - psz / 2, (half + 0.5) * cell - psz / 2, psz, psz);
+    return;
+  }
   const cell = canvas.width / OW_GRID_SIZE;
   const activeMap = getActiveZoneMap();
   const isDun = gameState.zone === 'dungeon';
@@ -1328,7 +1730,18 @@ export async function triggerEncounter(owEnemy) {
   // 無縫切換 Scene Group，保留角色 HP/MP 與寵物狀態進入戰鬥
   gameState.mode = 'BATTLE';
   gameState.activeOverworldEnemyId = owEnemy.id;
-  gameState.activeFormationKey = owEnemy.formationKey;
+  let encounterInput = owEnemy.formationKey;
+  if (owEnemy.isSpawned) {
+    const payload = generateRandomEncounter({
+      poolKey: owEnemy.poolKey || 'stress_300',
+      isEliteEncounter: Boolean(owEnemy.isElite),
+      leadSpriteId: owEnemy.spriteId
+    });
+    encounterInput = payload;
+    gameState.activeFormationKey = payload.formationKey;
+  } else {
+    gameState.activeFormationKey = owEnemy.formationKey;
+  }
   document.body.classList.remove('mode-overworld');
   document.body.classList.add('mode-battle');
   rt.overworldGroup.visible = false;
@@ -1342,7 +1755,7 @@ export async function triggerEncounter(owEnemy) {
   rt.desiredCamLook.copy(TARGET_CAM_LOOK);
   applyZoneLighting();
 
-  hooks.startBattleEncounter(owEnemy.formationKey, true);
+  hooks.startBattleEncounter(encounterInput, true);
 
   await new Promise(r => setTimeout(r, 120));
   flash.classList.remove('active');
@@ -1369,19 +1782,36 @@ export async function returnToOverworld(victory = false, defeatedParty = false) 
     if (p.pet?.mesh) p.pet.mesh.material.color.setHex(0xffffff);
   });
 
+  const onChunkMap = isChunkMapActive();
+  const leaderPos = rt.owPartyMembers[0]?.mesh?.position || { x: 0, z: 0 };
+
   if (victory && gameState.activeOverworldEnemyId) {
-    const en = rt.owEnemies.find(e => e.id === gameState.activeOverworldEnemyId);
-    if (en) {
-      en.defeated = true;
-      en.mesh.visible = false;
+    if (onChunkMap) {
+      removeSpawnedEnemyById(gameState.activeOverworldEnemyId, leaderPos);
+    } else {
+      const en = rt.owEnemies.find(e => e.id === gameState.activeOverworldEnemyId);
+      if (en) {
+        en.defeated = true;
+        en.mesh.visible = false;
+      }
     }
     // 戰勝後若有隊員倒地，保留 1 HP 方便走回營火休整
     rt.partyState.forEach(p => { if (p.hp <= 0) p.hp = 1; });
+  } else if (!victory && !defeatedParty && onChunkMap && gameState.activeOverworldEnemyId) {
+    // 撤退返回大地圖：保留該隻怪並給予追擊冷卻（搭配 2.6 秒免撞保護防即刻重觸發）
+    setSpawnedEnemyCooldown(gameState.activeOverworldEnemyId);
   }
 
   if (defeatedParty) {
+    // 若於分塊大地圖全滅：先正確退出 chunk map 並清理 spawn manager 再送回營火
+    if (onChunkMap) {
+      disposeSpawnManager();
+      disposeChunkMap();
+      gameState.activeChunkMap = null;
+      if (rt.chunkMapGroup) rt.chunkMapGroup.visible = false;
+    }
     // 全滅送回荒漠營火：免費恢復全隊 HP，MP 維持現狀 (符合 $1/MP 經濟規則)
-    const wasDungeon = gameState.zone === 'dungeon';
+    const wasDungeon = gameState.zone === 'dungeon' || onChunkMap;
     gameState.zone = 'desert';
     if (wasDungeon || !rt.owZoneBuilt.desert) {
       qualityState.zoneSwitchCount += 1;
@@ -1420,15 +1850,18 @@ export async function returnToOverworld(victory = false, defeatedParty = false) 
   flash.classList.remove('active');
   rt.isTransitioning = false;
 
+  const activeChunkDef = isChunkMapActive() ? getActiveChunkMapDef() : null;
+  if (activeChunkDef) updateOverworldZoneHUD();
+
   if (victory) {
-    const zoneLabel = gameState.zone === 'dungeon' ? '幽暗地下遺跡' : '荒漠營地';
-    hooks.showBanner(`🎉 戰勝返回${zoneLabel}！金幣 $${gameState.gold} · 寵物背包 ${gameState.capturedPets.length} 隻！`);
-    hooks.checkAndTriggerVictoryCelebration();
+    const zoneLabel = activeChunkDef ? activeChunkDef.name : (gameState.zone === 'dungeon' ? '幽暗地下遺跡' : '荒漠營地');
+    hooks.showBanner(`🎉 戰勝返回【${zoneLabel}】！金幣 $${gameState.gold} · 寵物背包 ${gameState.capturedPets.length} 隻！`);
+    if (!activeChunkDef) hooks.checkAndTriggerVictoryCelebration();
   } else if (defeatedParty) {
     hooks.showBanner('🔥 小隊已由營火救回並免費恢復全部 HP（如需補魔請進營火營地）！');
   } else {
-    const zoneLabel = gameState.zone === 'dungeon' ? '15×15 幽暗地下遺跡' : '15×15 荒漠探索地圖';
-    hooks.showBanner(`🏃 成功撤退回到${zoneLabel}！`);
+    const zoneLabel = activeChunkDef ? activeChunkDef.name : (gameState.zone === 'dungeon' ? '15×15 幽暗地下遺跡' : '15×15 荒漠探索地圖');
+    hooks.showBanner(`🏃 成功撤退回到【${zoneLabel}】！`);
   }
 }
 
@@ -1441,7 +1874,7 @@ export function escapeToOverworld() {
 
 
 // B.2.2a: 進入／離開 300×300 分塊壓力測試地圖（GM 專用，不影響正式流程）
-export async function enterChunkMapZone(mapId = 'stress_300') {
+export async function enterChunkMapZone(mapId = 'stress_300', spawnOverride = null) {
   if (rt.isTransitioning || gameState.mode !== 'OVERWORLD') return { ok: false };
   rt.isTransitioning = true;
   owKeys.up = owKeys.down = owKeys.left = owKeys.right = false;
@@ -1449,6 +1882,11 @@ export async function enterChunkMapZone(mapId = 'stress_300') {
   hooks.closeCampfireModal();
   hooks.closeFieldBagModal(true);
   hooks.closeVictoryModal(true);
+  if (typeof hooks.closeNpcDialog === 'function') hooks.closeNpcDialog(true);
+
+  disposeInteriorEntities();
+  disposeSpawnManager();
+  disposeChunkMap();
 
   if (rt.desertZoneGroup) rt.desertZoneGroup.visible = false;
   if (rt.dungeonZoneGroup) rt.dungeonZoneGroup.visible = false;
@@ -1464,7 +1902,12 @@ export async function enterChunkMapZone(mapId = 'stress_300') {
   gameState.activeChunkMap = mapId;
   qualityState.zoneSwitchCount += 1;
 
-  const spW = initRes.spawnWorld;
+  const targetTile = (spawnOverride && spawnOverride.x && spawnOverride.y)
+    ? { x: spawnOverride.x, y: spawnOverride.y }
+    : (initRes.mapDef?.spawn || { x: 100, y: 100 });
+  const spW = mapTileToWorld(initRes.mapDef, targetTile.x, targetTile.y);
+  updateChunkMapAtTile(targetTile.x, targetTile.y, true);
+
   rt.owPartyMembers.forEach((m, idx) => {
     m.mesh.position.set(spW.x, 0, spW.z + idx * 0.35);
     m.mesh.visible = true;
@@ -1472,30 +1915,263 @@ export async function enterChunkMapZone(mapId = 'stress_300') {
   gameState.playerOverworldPos = { x: spW.x, z: spW.z };
   resetOverworldTrail(spW.x, spW.z);
 
+  if (rt.camera) {
+    rt.camera.fov = 30;
+    rt.camera.updateProjectionMatrix();
+  }
   rt.desiredCamPos.set(spW.x, 9.6, spW.z + 13.8);
   rt.desiredCamLook.set(spW.x, 0.55, spW.z - 0.35);
   rt.camera.position.copy(rt.desiredCamPos);
   rt.camera.lookAt(rt.desiredCamLook);
 
+  initSpawnManager(initRes.mapDef, rt.chunkMapGroup, spW);
+  const entRes = initInteriorEntities(initRes.mapDef, rt.chunkMapGroup);
   applyZoneLighting();
+  updateOverworldZoneHUD();
   updateDevFpsHud();
   const coordEl = document.getElementById('ow-coord-label');
-  if (coordEl && initRes.mapDef?.spawn) {
-    coordEl.innerText = `(${initRes.mapDef.spawn.x}, ${initRes.mapDef.spawn.y})`;
+  if (coordEl) {
+    coordEl.innerText = `(${targetTile.x}, ${targetTile.y})`;
   }
-  const zoneLabel = document.getElementById('ow-zone-label');
-  if (zoneLabel) zoneLabel.innerText = `🧪 ${initRes.mapDef.name}`;
+  renderOverworldMinimap();
 
   rt.isTransitioning = false;
-  hooks.showBanner(`🧪 已進入【${initRes.mapDef.name}】（InstancedMesh 分塊串流・座標 ${initRes.mapDef.spawn.x},${initRes.mapDef.spawn.y}）`);
-  return initRes;
+  const spStats = getSpawnManagerStats();
+  const icon = initRes.mapDef.lighting === 'cave_dim' ? '🕳️' : (initRes.mapDef.safeZone ? '🏡' : '🧪');
+  hooks.showBanner(`${icon} 已進入【${initRes.mapDef.name}】（座標 ${targetTile.x},${targetTile.y}・敵人 ${spStats.aliveCount} 隻）`);
+  return { ...initRes, spawnTile: targetTile, spawnStats: spStats, interiorStats: entRes };
 }
 
-export async function exitChunkMapZone() {
-  if (!gameState.activeChunkMap) return;
+export async function exitChunkMapZone(returnOpts = null) {
+  if (!gameState.activeChunkMap) return { ok: false };
+  disposeInteriorEntities();
+  disposeSpawnManager();
   disposeChunkMap();
   gameState.activeChunkMap = null;
   if (rt.chunkMapGroup) rt.chunkMapGroup.visible = false;
-  const sp = GAME_DATA.world.zones.desert.spawnGrid;
-  await enterZone('desert', sp[0], sp[1]);
+  const zone = returnOpts?.zone || 'desert';
+  const sp = GAME_DATA.world.zones[zone]?.spawnGrid || [7, 12];
+  const col = returnOpts?.gridCol ?? sp[0];
+  const row = returnOpts?.gridRow ?? sp[1];
+  await enterZone(zone, col, row);
+  return { ok: true, zone, col, row };
+}
+
+// B.2.2b: GM／QA 直接觸發隨機編組（例如 1 隻精英場、6 隻伏擊場）
+export async function triggerRandomEncounter(opts = {}) {
+  if (rt.isTransitioning) return { ok: false, reason: 'transitioning' };
+  const payload = generateRandomEncounter({
+    poolKey: opts.poolKey || (isChunkMapActive() ? (getActiveChunkMapDef()?.encounterPool || 'stress_300') : 'stress_300'),
+    count: opts.count ?? null,
+    isEliteEncounter: Boolean(opts.isElite || opts.isEliteEncounter || opts.count === 1),
+    isAmbush: Boolean(opts.isAmbush || opts.count === 6),
+    leadSpriteId: opts.leadSpriteId || null
+  });
+
+  if (gameState.mode === 'BATTLE') {
+    hooks.startBattleEncounter(payload, true);
+    const bp = getBattleBaseCamPos();
+    rt.desiredCamPos.copy(bp);
+    rt.camera.position.copy(bp);
+    rt.camera.lookAt(TARGET_CAM_LOOK);
+    hooks.showBanner(payload.label);
+    return { ok: true, payload };
+  }
+
+  rt.isTransitioning = true;
+  owKeys.up = owKeys.down = owKeys.left = owKeys.right = false;
+  resetOverworldJoystick();
+  hooks.closeCampfireModal();
+  hooks.closeFieldBagModal(true);
+  hooks.closeVictoryModal(true);
+  soundFX.play('encounter');
+  hooks.showBanner(payload.label);
+
+  const flash = document.getElementById('encounter-flash');
+  if (flash) flash.classList.add('active');
+  await new Promise(r => setTimeout(r, 180));
+
+  gameState.mode = 'BATTLE';
+  gameState.activeOverworldEnemyId = opts.overworldEnemyId || null;
+  gameState.activeFormationKey = payload.formationKey;
+  document.body.classList.remove('mode-overworld');
+  document.body.classList.add('mode-battle');
+  rt.overworldGroup.visible = false;
+  rt.battleGroup.visible = true;
+
+  rt.dirLight.position.set(-8.5, 12.5, 8.5);
+  rt.dirLight.target.position.set(0, 0, 0);
+  rt.camera.position.copy(getBattleBaseCamPos());
+  rt.desiredCamPos.copy(getBattleBaseCamPos());
+  rt.desiredCamLook.copy(TARGET_CAM_LOOK);
+  applyZoneLighting();
+
+  hooks.startBattleEncounter(payload, true);
+  rt.camera.position.copy(getBattleBaseCamPos());
+  rt.desiredCamPos.copy(getBattleBaseCamPos());
+
+  await new Promise(r => setTimeout(r, 100));
+  if (flash) flash.classList.remove('active');
+  rt.isTransitioning = false;
+  return { ok: true, payload };
+}
+
+export function ensureDebugEliteOnChunkMap() {
+  if (!isChunkMapActive()) return null;
+  const pPos = rt.owPartyMembers[0]?.mesh?.position;
+  if (!pPos) return null;
+  return spawnDebugEliteNearPlayer(pPos);
+}
+
+// B.2.2c1: 進入／離開 20×20 室內場景模板（安全區零敵人、完整 dispose、返回營地原座標）
+export async function enterInteriorMap(mapId = 'item_shop_interior', returnInfo = null) {
+  if (rt.isTransitioning || gameState.mode !== 'OVERWORLD') return { ok: false };
+  const def = getMapDef(mapId);
+  if (!def || def.mode !== 'interior') return { ok: false, reason: 'invalid_interior' };
+
+  rt.isTransitioning = true;
+  owKeys.up = owKeys.down = owKeys.left = owKeys.right = false;
+  resetOverworldJoystick();
+  hooks.closeCampfireModal();
+  hooks.closeFieldBagModal(true);
+  hooks.closeVictoryModal(true);
+  if (typeof hooks.closeNpcDialog === 'function') hooks.closeNpcDialog(true);
+  soundFX.play('ui');
+
+  const flash = document.getElementById('encounter-flash');
+  if (flash) flash.classList.add('active');
+  await new Promise(r => setTimeout(r, 140));
+
+  disposeInteriorEntities();
+  disposeSpawnManager();
+  disposeChunkMap();
+
+  if (rt.desertZoneGroup) rt.desertZoneGroup.visible = false;
+  if (rt.dungeonZoneGroup) rt.dungeonZoneGroup.visible = false;
+  if (rt.owEnemies) rt.owEnemies.forEach(en => { if (en.mesh) en.mesh.visible = false; });
+  if (rt.owChests) rt.owChests.forEach(ch => { if (ch.mesh) ch.mesh.visible = false; });
+
+  if (rt.chunkMapGroup) rt.chunkMapGroup.visible = true;
+  const initRes = initChunkMap(mapId, rt.chunkMapGroup);
+  if (!initRes.ok) {
+    if (flash) flash.classList.remove('active');
+    rt.isTransitioning = false;
+    return initRes;
+  }
+
+  gameState.activeChunkMap = mapId;
+  rt.interiorReturnInfo = returnInfo || def.exitReturn || { zone: 'desert', gridCol: 10, gridRow: 11, facing: 1 };
+  qualityState.zoneSwitchCount += 1;
+
+  const spW = initRes.spawnWorld;
+  rt.owPartyMembers.forEach((m, idx) => {
+    m.mesh.position.set(spW.x, 0, spW.z + idx * 0.28);
+    m.mesh.visible = (idx === 0); // 室內只顯示主控主角更整齊（同伴待在門口外）
+  });
+  gameState.playerOverworldPos = { x: spW.x, z: spW.z };
+  resetOverworldTrail(spW.x, spW.z);
+
+  // 室內為安全區（town profile）：確認零敵人生成
+  const spRes = initSpawnManager(initRes.mapDef, rt.chunkMapGroup, spW);
+  const entRes = initInteriorEntities(initRes.mapDef, rt.chunkMapGroup);
+
+  applyZoneLighting();
+  updateOverworldZoneHUD();
+  updateDevFpsHud();
+  renderOverworldMinimap();
+
+  const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+  const isPortrait = aspect < 0.75;
+  const ts = Number(def.tileSize || 1.1);
+  const cx = ((def.width - 1) * ts) / 2;
+  const cz = ((def.height - 1) * ts) / 2;
+  if (rt.camera) {
+    rt.camera.fov = isPortrait ? 54 : 36;
+    rt.camera.updateProjectionMatrix();
+  }
+  rt.desiredCamPos.set(cx, isPortrait ? 38.0 : 24.5, cz + (isPortrait ? 35.0 : 21.5));
+  rt.desiredCamLook.set(cx, 0.2, cz + (isPortrait ? 0.8 : 0.4));
+  rt.dirLight.position.set(cx - 4.5, 16.5, cz + 7.5);
+  rt.dirLight.target.position.set(cx, 0, cz);
+  rt.camera.position.copy(rt.desiredCamPos);
+  rt.camera.lookAt(rt.desiredCamLook);
+
+  await new Promise(r => setTimeout(r, 90));
+  if (flash) flash.classList.remove('active');
+  rt.isTransitioning = false;
+  const hasShopNpc = Array.isArray(def.npcs) && def.npcs.some(n => n.interactionType === 'shop');
+  hooks.showBanner(hasShopNpc ? `🏠 已進入【${def.name}】！靠近櫃檯按 [E] 同店員交易` : `🏠 已進入【${def.name}】！靠近屋內人物按 [E] 對話`);
+  return { ok: true, mapId, spawnStats: spRes, interiorStats: entRes };
+}
+
+export async function exitInteriorMap() {
+  if (rt.isTransitioning || !gameState.activeChunkMap) return { ok: false };
+  rt.isTransitioning = true;
+  owKeys.up = owKeys.down = owKeys.left = owKeys.right = false;
+  resetOverworldJoystick();
+  if (typeof hooks.closeNpcDialog === 'function') hooks.closeNpcDialog(true);
+  soundFX.play('ui');
+
+  const flash = document.getElementById('encounter-flash');
+  if (flash) flash.classList.add('active');
+  await new Promise(r => setTimeout(r, 140));
+
+  const ret = rt.interiorReturnInfo || { zone: 'desert', gridCol: 10, gridRow: 11, facing: 1 };
+  disposeInteriorEntities();
+  disposeSpawnManager();
+  disposeChunkMap();
+  gameState.activeChunkMap = null;
+  if (rt.chunkMapGroup) rt.chunkMapGroup.visible = false;
+
+  if (rt.camera) {
+    rt.camera.fov = 30;
+    rt.camera.updateProjectionMatrix();
+  }
+
+  if (ret.chunkMapId) {
+    rt.isTransitioning = false;
+    const backRes = await enterChunkMapZone(ret.chunkMapId, { x: ret.x, y: ret.y });
+    await new Promise(r => setTimeout(r, 90));
+    if (flash) flash.classList.remove('active');
+    return { ok: Boolean(backRes.ok), chunkMapId: ret.chunkMapId, x: ret.x, y: ret.y };
+  }
+
+  // 恢復小隊全體可見並精準放回商店門口座標
+  gameState.zone = ret.zone || 'desert';
+  if (gameState.zone === 'desert') {
+    if (!rt.owZoneBuilt.desert) rebuildZoneScene('desert');
+    if (rt.desertZoneGroup) rt.desertZoneGroup.visible = true;
+    if (rt.dungeonZoneGroup) rt.dungeonZoneGroup.visible = false;
+    rt.owEnemies = rt.owEnemiesByZone.desert;
+  } else {
+    if (!rt.owZoneBuilt.dungeon) rebuildZoneScene('dungeon');
+    if (rt.dungeonZoneGroup) rt.dungeonZoneGroup.visible = true;
+    if (rt.desertZoneGroup) rt.desertZoneGroup.visible = false;
+    rt.owEnemies = rt.owEnemiesByZone.dungeon;
+  }
+
+  const outPos = gridToWorld(ret.gridCol ?? 10, ret.gridRow ?? 11);
+  rt.owPartyMembers.forEach((m, idx) => {
+    m.mesh.position.set(outPos.x, 0, outPos.z + idx * 0.25);
+    m.mesh.visible = true;
+    m.facing = ret.facing ?? 1;
+  });
+  gameState.playerOverworldPos = { x: outPos.x, z: outPos.z };
+  resetOverworldTrail(outPos.x, outPos.z);
+
+  rt.desiredCamPos.set(outPos.x, 8.8, outPos.z + 12.6);
+  rt.desiredCamLook.set(outPos.x, 0.55, outPos.z - 0.35);
+  rt.camera.position.copy(rt.desiredCamPos);
+  rt.camera.lookAt(rt.desiredCamLook);
+
+  applyZoneLighting();
+  updateOverworldZoneHUD();
+  updateDevFpsHud();
+  renderOverworldMinimap();
+
+  await new Promise(r => setTimeout(r, 90));
+  if (flash) flash.classList.remove('active');
+  rt.isTransitioning = false;
+  hooks.showBanner('☀️ 已離開店舖，返回【荒漠前哨營地】！');
+  return { ok: true, zone: gameState.zone, col: ret.gridCol ?? 10, row: ret.gridRow ?? 11 };
 }

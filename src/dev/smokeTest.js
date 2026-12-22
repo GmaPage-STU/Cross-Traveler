@@ -1,3 +1,4 @@
+import { rollPetIndividualVariance } from '../data/rules.js';
 import { BESTIARY_CATALOG, CRYSTAL_CATALOG, GAME_DATA, ITEM_CATALOG, STATUS_META, verifyGameDataPurity } from '../data/gameData.js';
 import { applyCreationToPlayer, applyGuardDamageReduction, calcCaptureRate, calcCompletionRank, calcCrystalMultiplier, collectEquipmentModifiers, computeCreationBaseStats, computeUnitDerivedStats, formatHpDisplay, getUnitInnateCrystal, resolveUnitCrystalElements, switchPlayerJob, validateCreationCrystal, validateCreationStats } from '../data/rules.js';
 import { customSpriteRegistry, gameState, qualityState, rt } from '../core/state.js';
@@ -6,11 +7,13 @@ import { QUALITY_PRESETS, disposeObject3D, getMemoryStats, setQualityTier } from
 import { BATTLE_STAGE_CONFIG } from '../scene/threeScene.js';
 import { computeJoystickVector, resetOverworldJoystick } from '../world/overworld.js';
 import { disposeChunkMap, getMapDef, getMapEngineStats, initChunkMap, isTileWalkable, updateChunkMapAtTile } from '../world/mapEngine.js';
+import { VILLAGER_SIZE_BY_TYPE, VILLAGER_TYPES, createAnimatedBillboardUnit, createVillagerSprite, getSpriteCacheEntry } from '../scene/sprites.js';
+import { generateRandomEncounter } from '../battle/encounterGen.js';
 import { decideAITeammateAction, formatActionPreview, getCaptainPlannedSealTargetId, getResolvedAIProfile, syncAIPlansForCaptainSeal } from '../battle/ai.js';
 import { moveUnitToStagePos, skipBattleEntrance, startBattleEntrance } from '../battle/combat.js';
 import { runBalanceSim } from '../battle/sim.js';
 import { chooseBasicAttackAction, chooseGuardAction, confirmBattleOrderAction, getActiveSkillEntries, getSkillPreviewMeta, setBoostLevel, switchCommandTab } from '../ui/battleUI.js';
-import { OW_MAP_MODES, allocatePlayerStat, continueFreeExploration, equipItem, getCarriedPetSlots, gmSkipCreation, gmSwitchPlayerJob, openOverworldMenu, openVictoryModal, resetDualBossChallenge, setBattleEntranceEnabled, setOverworldMapMode, setOverworldPartyView, switchCodexTab, switchSettingsTab, useFieldBagItem } from '../ui/menus.js';
+import { OW_MAP_MODES, allocatePlayerStat, buyFromNpcShop, closeNpcDialog, continueFreeExploration, equipItem, getCarriedPetSlots, gmSkipCreation, gmSwitchPlayerJob, openNpcDialog, openOverworldMenu, openVictoryModal, resetDualBossChallenge, setBattleEntranceEnabled, setOverworldMapMode, setOverworldPartyView, switchCodexTab, switchSettingsTab, useFieldBagItem } from '../ui/menus.js';
 
 export function runSmokeTest() {
   const purity = verifyGameDataPurity();
@@ -486,6 +489,371 @@ export function runSmokeTest() {
         return dataOk && portalsOk && colOk && loadedOk && movedOk && disposedOk;
       })(),
       detail: '300×300 地圖數據、傳送表、O(1) 碰撞、InstancedMesh chunk 串流與 dispose 零殘留 PASS'
+    },
+    {
+      name: '17. B.2.2b 隨機編組權重、1–6 站位、縮放係數、精英獨立快取與 Spawn 參數',
+      pass: (() => {
+        const enc = GAME_DATA.encounters;
+        if (!enc) return false;
+        const sumFull = Object.values(enc.countWeights || {}).reduce((s, v) => s + Number(v || 0), 0);
+        const sumNorm = Object.values(enc.normalCountWeights || {}).reduce((s, v) => s + Number(v || 0), 0);
+        const weightsOk = sumFull === 100 && sumNorm === 90 && Number(enc.countWeights?.[6]) === 0;
+
+        let slotsOk = true;
+        let scaleOk = true;
+        for (let n = 1; n <= 6; n++) {
+          const sl = enc.slots?.[n];
+          if (!sl || !Array.isArray(sl.positions) || sl.positions.length !== n) slotsOk = false;
+          const sc = enc.scaling?.[n];
+          if (!sc || !sc.hpMult || !sc.atkMult || !sc.shieldMin || !sc.shieldMax || !sc.rewardTotalMult) scaleOk = false;
+        }
+
+        const sp = enc.spawnProfiles || {};
+        const spawnOk = Boolean(
+          sp.field && sp.field.minCount === 6 && sp.field.maxCount === 10 && !sp.field.safeZone &&
+          sp.cave && sp.cave.minCount === 10 && sp.cave.maxCount === 14 && !sp.cave.safeZone &&
+          sp.town && sp.town.maxCount === 0 && sp.town.safeZone === true
+        );
+
+        // 驗證精英 texture cache 與普通版完全分離，且像素色板不同不互染
+        const normUnit = createAnimatedBillboardUnit('e2', 1.4, { isElite: false });
+        const eliteUnit = createAnimatedBillboardUnit('e2', 1.4, { isElite: true });
+        const normReg = getSpriteCacheEntry('e2');
+        const eliteReg = getSpriteCacheEntry('e2__elite');
+        let cacheOk = Boolean(normReg && eliteReg && normReg.canvas && eliteReg.canvas && normReg.canvas !== eliteReg.canvas);
+        if (cacheOk) {
+          const d1 = normReg.canvas.getContext('2d').getImageData(0, 0, normReg.canvas.width, normReg.canvas.height).data;
+          const d2 = eliteReg.canvas.getContext('2d').getImageData(0, 0, eliteReg.canvas.width, eliteReg.canvas.height).data;
+          let diffPixels = 0;
+          for (let i = 0; i < d1.length; i += 4) {
+            if (d1[i + 3] > 16 && (d1[i] !== d2[i] || d1[i + 1] !== d2[i + 1] || d1[i + 2] !== d2[i + 2])) {
+              diffPixels++;
+              if (diffPixels > 20) break;
+            }
+          }
+          cacheOk = diffPixels > 20;
+        }
+        if (normUnit.mesh?.geometry) normUnit.mesh.geometry.dispose();
+        if (normUnit.mesh?.material) normUnit.mesh.material.dispose();
+        if (eliteUnit.mesh?.geometry) eliteUnit.mesh.geometry.dispose();
+        if (eliteUnit.mesh?.material) eliteUnit.mesh.material.dispose();
+
+        // 驗證 1 隻精英與 6 隻伏擊生成 + 精英封印個體差異下限 (+1..+2)
+        const e1 = generateRandomEncounter({ poolKey: 'stress_300', isEliteEncounter: true });
+        const e6 = generateRandomEncounter({ poolKey: 'stress_300', isAmbush: true });
+        const genOk = e1.enemies.length === 1 && e1.enemies[0].isElite === true &&
+          e6.enemies.length === 6 && e6.enemies.filter(x => x.isElite).length === 1 &&
+          new Set(e6.enemies.map(x => x.id)).size === 6;
+
+        let eliteIvOk = true;
+        const range = enc.elite?.petVarianceRange || { min: 1, max: 2 };
+        for (let i = 0; i < 40; i++) {
+          const iv = rollPetIndividualVariance(Math.random, range);
+          if (Object.values(iv).some(v => v < 1 || v > 2)) { eliteIvOk = false; break; }
+        }
+
+        return weightsOk && slotsOk && scaleOk && spawnOk && cacheOk && genOk && eliteIvOk;
+      })(),
+      detail: '權重總和 100/90、1–6 站位與縮放、精英獨立快取色板分離、Spawn 密度與精英封印 +1..+2 全部 PASS'
+    },
+    {
+      name: '18. B.2.2c1 20×20 室內模板、道具店、NPC 互動、購買扣款與釋放驗證',
+      pass: (() => {
+        const shopMap = getMapDef('item_shop_interior');
+        const shopCatalog = GAME_DATA.shops?.desert_item_shop?.catalog || [];
+        const buildings = GAME_DATA.world?.zones?.desert?.buildings || [];
+        const dataOk = Boolean(
+          shopMap && shopMap.width === 20 && shopMap.height === 20 &&
+          shopMap.mode === 'interior' && shopMap.safeZone === true &&
+          shopMap.spawnProfile === 'town' &&
+          Array.isArray(shopMap.npcs) && shopMap.npcs.length >= 1 &&
+          Array.isArray(shopMap.portals) && shopMap.portals.length >= 1 &&
+          shopCatalog.length === 4 &&
+          buildings.some(b => b.targetMapId === 'item_shop_interior')
+        );
+        const colOk = Boolean(shopMap) &&
+          isTileWalkable(shopMap, 10, 18) === true &&
+          isTileWalkable(shopMap, 10, 20) === true &&
+          isTileWalkable(shopMap, 1, 1) === false &&
+          isTileWalkable(shopMap, 10, 6) === false;
+
+        // 室內分塊初始化與釋放零殘留（若目前沒有活躍 chunk map）
+        let chunkOk = true;
+        if (!gameState.activeChunkMap) {
+          const rInit = initChunkMap('item_shop_interior', null);
+          const st1 = getMapEngineStats();
+          disposeChunkMap();
+          const st2 = getMapEngineStats();
+          chunkOk = Boolean(rInit.ok && st1.loadedChunks >= 1 && st2.loadedChunks === 0 && st2.totalLoads === st2.totalDisposes);
+        }
+
+        // 隔離測試 NPC 商店購買與金幣不足提示（測完完全還原錢包與背包）
+        const snapGold = gameState.gold;
+        const snapCards = gameState.sealCards;
+        const snapInv = { ...(gameState.inventory || {}) };
+        let shopOk = false;
+        try {
+          gameState.gold = 150;
+          const openRes = openNpcDialog({ mode: 'shop', shopId: 'desert_item_shop', silent: true });
+          const buyPot = buyFromNpcShop('potion', 1, 'desert_item_shop', true);
+          const buyCard = buyFromNpcShop('seal_card', 1, 'desert_item_shop', true);
+          const buyPoor = buyFromNpcShop('potion', 1, 'desert_item_shop', true); // 僅剩 $20，不足 $50
+          closeNpcDialog(true);
+          shopOk = Boolean(
+            openRes.ok &&
+            buyPot.ok && gameState.inventory.potion === (snapInv.potion || 0) + 1 &&
+            buyCard.ok && gameState.sealCards === snapCards + 1 &&
+            gameState.gold === 20 &&
+            !buyPoor.ok && buyPoor.reason === 'insufficient_gold'
+          );
+        } finally {
+          gameState.gold = snapGold;
+          gameState.sealCards = snapCards;
+          gameState.inventory = snapInv;
+          closeNpcDialog(true);
+        }
+
+        const scalingOk = Number(GAME_DATA.encounters?.scaling?.[1]?.hpMult) === 3.4 &&
+          Number(GAME_DATA.encounters?.scaling?.[6]?.atkMult) === 0.75;
+
+        return dataOk && colOk && chunkOk && shopOk && scalingOk;
+      })(),
+      detail: '20×20 室內資料結構、O(1) 碰撞、分塊釋放零殘留、NPC 商店購買/不足攔截與 scaling 微調 PASS'
+    },
+    {
+      name: '19. B.2.2c2 200×200 村莊、安全區零敵人、室內模板重用、民居與雙向傳送驗證',
+      pass: (() => {
+        const vDef = getMapDef('village_200');
+        const vShop = getMapDef('village_item_shop');
+        const vHouseA = getMapDef('village_house_a');
+        const vHouseB = getMapDef('village_house_b');
+        const vPortal = GAME_DATA.world?.zones?.desert?.villagePortal;
+
+        const dataOk = Boolean(
+          vDef && vDef.width === 200 && vDef.height === 200 &&
+          vDef.mode === 'chunked' && vDef.safeZone === true && vDef.spawnProfile === 'town' &&
+          Array.isArray(vDef.npcs) && vDef.npcs.length >= 3 &&
+          Array.isArray(vDef.portals) && vDef.portals.some(p => p.type === 'exit_to_zone') &&
+          vDef.portals.some(p => p.targetMapId === 'cave_100') &&
+          Boolean(vPortal && vPortal.targetMapId === 'village_200')
+        );
+
+        const reuseOk = Boolean(
+          vShop && vShop.templateId === 'item_shop_interior' &&
+          vShop.width === 20 && vShop.height === 20 &&
+          vShop.name === '沙風村道具店' &&
+          vShop.layout && Array.isArray(vShop.layout.counterRects) &&
+          vShop.exitReturn?.chunkMapId === 'village_200' &&
+          vHouseA && vHouseA.mode === 'interior' && vHouseA.npcs?.length === 1 &&
+          vHouseB && vHouseB.mode === 'interior' && vHouseB.npcs?.length === 1
+        );
+
+        const colOk = Boolean(vDef) &&
+          isTileWalkable(vDef, 100, 100) === true &&
+          isTileWalkable(vDef, 100, 111) === true &&
+          isTileWalkable(vDef, 87, 96) === true &&
+          isTileWalkable(vDef, 86, 93) === false &&
+          isTileWalkable(vDef, 1, 1) === false;
+
+        let chunkOk = true;
+        if (!gameState.activeChunkMap) {
+          const rInit = initChunkMap('village_200', null);
+          const s1 = getMapEngineStats();
+          updateChunkMapAtTile(140, 140, false);
+          disposeChunkMap();
+          const s2 = getMapEngineStats();
+          chunkOk = Boolean(rInit.ok && s1.loadedChunks >= 4 && s2.loadedChunks === 0 && s2.totalLoads === s2.totalDisposes);
+        }
+
+        const step0Ok = Number(GAME_DATA.encounters?.scaling?.[6]?.atkMult) === 0.75;
+        return dataOk && reuseOk && colOk && chunkOk && step0Ok;
+      })(),
+      detail: '200×200 村莊確定性佈局、安全區零敵人、道具店模板重用、2 民居、雙向傳送與 scaling[6]=0.75 PASS'
+    },
+    {
+      name: '20. B.2.2c3 100×100 洞窟、BFS 連通驗證、雙向傳送、採集點與深處寶箱驗證',
+      pass: (() => {
+        const cDef = getMapDef('cave_100');
+        const vDef = getMapDef('village_200');
+        const dataOk = Boolean(
+          cDef && cDef.width === 100 && cDef.height === 100 &&
+          cDef.mode === 'chunked' && cDef.safeZone === false &&
+          cDef.spawnProfile === 'cave' && cDef.lighting === 'cave_dim' &&
+          Array.isArray(cDef.gatherPoints) && cDef.gatherPoints.length >= 3 &&
+          Array.isArray(cDef.chests) && cDef.chests.some(ch => ch.id === 'cave_100_deep_chest')
+        );
+        const portalsOk = Boolean(
+          vDef && vDef.portals?.some(p => p.type === 'enter_chunk_map' && p.targetMapId === 'cave_100') &&
+          cDef && cDef.portals?.some(p => p.type === 'enter_chunk_map' && p.targetMapId === 'village_200')
+        );
+
+        let bfsOk = false;
+        if (cDef) {
+          const sx = cDef.spawn.x, sy = cDef.spawn.y;
+          const visited = new Uint8Array(101 * 101);
+          const qx = [sx], qy = [sy];
+          visited[sy * 101 + sx] = 1;
+          let head = 0;
+          const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+          while (head < qx.length) {
+            const cx = qx[head], cy = qy[head];
+            head++;
+            for (const [dx, dy] of dirs) {
+              const nx = cx + dx, ny = cy + dy;
+              if (nx < 1 || ny < 1 || nx > 100 || ny > 100) continue;
+              const k = ny * 101 + nx;
+              if (visited[k]) continue;
+              if (isTileWalkable(cDef, nx, ny)) {
+                visited[k] = 1;
+                qx.push(nx);
+                qy.push(ny);
+              }
+            }
+          }
+          const chestReachable = visited[12 * 101 + 50] === 1;
+          const gathersReachable = cDef.gatherPoints.every(gp => visited[gp.y * 101 + gp.x] === 1);
+          bfsOk = chestReachable && gathersReachable && isTileWalkable(cDef, 1, 1) === false;
+        }
+
+        let chunkOk = true;
+        if (!gameState.activeChunkMap) {
+          const rInit = initChunkMap('cave_100', null);
+          const s1 = getMapEngineStats();
+          updateChunkMapAtTile(50, 12, false);
+          disposeChunkMap();
+          const s2 = getMapEngineStats();
+          chunkOk = Boolean(rInit.ok && s1.loadedChunks >= 4 && s2.loadedChunks === 0 && s2.totalLoads === s2.totalDisposes);
+        }
+
+        return dataOk && portalsOk && bfsOk && chunkOk;
+      })(),
+      detail: '100×100 洞窟數據、BFS 入口→最深處寶箱與 3 採集點全連通、村↔洞雙向傳送與分塊釋放零殘留 PASS'
+    },
+    {
+      name: '21. 通用 NPC 村民 6 款造型、換色快取分離、身高比例與全村／店員套用驗證',
+      pass: (() => {
+        const allSixOk = VILLAGER_TYPES.length === 6 && VILLAGER_TYPES.every((vt) => {
+          const res = createVillagerSprite(vt);
+          if (!res || !res.canvas || res.canvas.width !== 192 || res.canvas.height !== 96) return false;
+          const reg = getSpriteCacheEntry(res.cacheKey);
+          if (!reg || reg.canvas !== res.canvas || !res.cacheKey.startsWith(`villager:${vt}:`)) return false;
+          const px = res.canvas.getContext('2d').getImageData(0, 0, 48, 48).data;
+          let nonEmpty = 0;
+          for (let i = 3; i < px.length; i += 4) if (px[i] > 16) nonEmpty++;
+          return nonEmpty > 80;
+        });
+
+        // 驗證同款換色 cache key 分離且像素不同不互染
+        const m1 = createVillagerSprite('man', { hair: '#222222', outfit: '#2e7d32', skin: '#e8b88a', accent: '#5d4037' });
+        const m2 = createVillagerSprite('man', { hair: '#8d6e63', outfit: '#c62828', skin: '#f5d0b5', accent: '#ffd54f' });
+        let recolorOk = m1.cacheKey !== m2.cacheKey && m1.canvas !== m2.canvas;
+        if (recolorOk) {
+          const d1 = m1.canvas.getContext('2d').getImageData(0, 0, 48, 48).data;
+          const d2 = m2.canvas.getContext('2d').getImageData(0, 0, 48, 48).data;
+          let diff = 0;
+          for (let i = 0; i < d1.length; i += 4) {
+            if (d1[i + 3] > 16 && (d1[i] !== d2[i] || d1[i + 1] !== d2[i + 1] || d1[i + 2] !== d2[i + 2])) {
+              diff++;
+              if (diff > 20) break;
+            }
+          }
+          recolorOk = diff > 20;
+        }
+
+        // 身高比例：小朋友 < 老人 < 成人
+        const sizeOk = VILLAGER_SIZE_BY_TYPE.childA < VILLAGER_SIZE_BY_TYPE.elderA &&
+          VILLAGER_SIZE_BY_TYPE.elderA < VILLAGER_SIZE_BY_TYPE.man;
+
+        // 驗證現有村莊（含 2 名小朋友）及兩間道具店與民居 NPC 均改用 spriteType + palette
+        const vNpcs = GAME_DATA.maps?.definitions?.village_200?.npcs || [];
+        const dShopNpc = GAME_DATA.maps?.definitions?.item_shop_interior?.npcs?.[0];
+        const vShopNpc = GAME_DATA.maps?.definitions?.village_item_shop?.npcs?.[0];
+        const hANpc = GAME_DATA.maps?.definitions?.village_house_a?.npcs?.[0];
+        const hBNpc = GAME_DATA.maps?.definitions?.village_house_b?.npcs?.[0];
+        const kidsCount = vNpcs.filter(n => n.spriteType === 'childA' || n.spriteType === 'childB').length;
+        const appliedOk = vNpcs.length === 6 && kidsCount === 2 &&
+          vNpcs.every(n => Boolean(n.spriteType && n.palette)) &&
+          Boolean(dShopNpc?.spriteType === 'woman' && vShopNpc?.spriteType && hANpc?.spriteType === 'elderA' && hBNpc?.spriteType === 'woman');
+
+        return allSixOk && recolorOk && sizeOk && appliedOk;
+      })(),
+      detail: '6 款村民 4×2 生成、villager:<type>:<palette> 快取不互染、成人/老人/小朋友比例分明、全村 6 NPC 與兩店員套用 PASS'
+    },
+    {
+      name: '22. B.2.2c4 300×300 野外與大城、主路 BFS 連通、傳送鏈與大城零敵人驗證',
+      pass: (() => {
+        const owDef = getMapDef('overworld_300');
+        const cDef = getMapDef('city_300');
+        const vDef = getMapDef('village_200');
+        const cShop = getMapDef('city_item_shop');
+        const cHouseA = getMapDef('city_house_a');
+        const cHouseB = getMapDef('city_house_b');
+
+        const dataOk = Boolean(
+          owDef && owDef.width === 300 && owDef.height === 300 &&
+          owDef.spawnProfile === 'field' && !owDef.safeZone &&
+          Array.isArray(owDef.gatherPoints) && owDef.gatherPoints.length >= 4 &&
+          cDef && cDef.width === 300 && cDef.height === 300 &&
+          cDef.spawnProfile === 'town' && cDef.safeZone === true &&
+          Array.isArray(cDef.npcs) && cDef.npcs.length >= 8 &&
+          cDef.npcs.every(n => Boolean(n.spriteType && n.palette)) &&
+          cShop && cShop.templateId === 'item_shop_interior' &&
+          cHouseA && cHouseA.mode === 'interior' && cHouseB && cHouseB.mode === 'interior'
+        );
+
+        const chainOk = Boolean(
+          vDef?.portals?.some(p => p.targetMapId === 'cave_100') &&
+          vDef?.portals?.some(p => p.targetMapId === 'overworld_300') &&
+          owDef?.portals?.some(p => p.targetMapId === 'village_200') &&
+          owDef?.portals?.some(p => p.targetMapId === 'city_300') &&
+          cDef?.portals?.some(p => p.targetMapId === 'overworld_300') &&
+          cDef?.portals?.some(p => p.type === 'reserved_portal' && String(p.message || '').includes('籌備中'))
+        );
+
+        // BFS 驗證野外主路：村口 (40, 150) -> 大城門 (260, 150) 全程可走
+        let bfsOk = false;
+        if (owDef) {
+          const sx = 40, sy = 150, tx = 260, ty = 150;
+          const stride = 301;
+          const visited = new Uint8Array(stride * stride);
+          const qx = new Int16Array(stride * stride);
+          const qy = new Int16Array(stride * stride);
+          let head = 0, tail = 0;
+          visited[sy * stride + sx] = 1;
+          qx[tail] = sx; qy[tail] = sy; tail++;
+          const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+          while (head < tail) {
+            const cx = qx[head], cy = qy[head];
+            head++;
+            if (cx === tx && cy === ty) { bfsOk = true; break; }
+            for (const [dx, dy] of dirs) {
+              const nx = cx + dx, ny = cy + dy;
+              if (nx < 35 || nx > 265 || ny < 140 || ny > 160) continue;
+              const k = ny * stride + nx;
+              if (visited[k]) continue;
+              if (isTileWalkable(owDef, nx, ny)) {
+                visited[k] = 1;
+                qx[tail] = nx; qy[tail] = ny; tail++;
+              }
+            }
+          }
+        }
+
+        let chunkOk = true;
+        if (!gameState.activeChunkMap) {
+          initChunkMap('overworld_300', null);
+          const s1 = getMapEngineStats();
+          disposeChunkMap();
+          initChunkMap('city_300', null);
+          const s2 = getMapEngineStats();
+          disposeChunkMap();
+          const s3 = getMapEngineStats();
+          chunkOk = Boolean(s1.loadedChunks >= 4 && s2.loadedChunks >= 4 && s3.loadedChunks === 0 && s3.totalLoads === s3.totalDisposes);
+        }
+
+        return dataOk && chainOk && bfsOk && chunkOk;
+      })(),
+      detail: '300×300 野外/大城資料、BFS 主路村口→城門連通、傳送鏈閉環、9 名村民 NPC、道具店重用與分塊零殘留 PASS'
     }
   ];
 

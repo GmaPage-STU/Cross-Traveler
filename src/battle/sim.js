@@ -1,3 +1,4 @@
+import { generateRandomEncounter } from './encounterGen.js';
 import { GAME_DATA } from '../data/gameData.js';
 import { applyDerivedStatsToUnit, calcCrystalMultiplier, resolveUnitCrystalElements } from '../data/rules.js';
 import { rt } from '../core/state.js';
@@ -70,10 +71,13 @@ export function decideSimCaptainAction(p1, simEnemies, rng) {
 }
 
 export function runBalanceSim(runsPerFormation = 1000, seed = 20261216, opts = {}) {
-  const formationKeys = [
-    'patrol_cactus', 'patrol_skeleton', 'boss_sand',
-    'patrol_wraith', 'patrol_golem', 'boss_pharaoh'
-  ];
+  const formationKeys = (Array.isArray(opts.formationKeys) && opts.formationKeys.length > 0)
+    ? opts.formationKeys
+    : [
+      'patrol_cactus', 'patrol_skeleton', 'boss_sand',
+      'patrol_wraith', 'patrol_golem', 'boss_pharaoh'
+    ];
+  const formationGenerator = typeof opts.formationGenerator === 'function' ? opts.formationGenerator : null;
   const rCombat = GAME_DATA.rules.combat;
   const rLoyalty = GAME_DATA.rules.loyalty;
   const rng = createSeededRng(seed);
@@ -112,7 +116,7 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216, opts = {
   const results = [];
   try {
     for (const fKey of formationKeys) {
-      const templateFormation = GAME_DATA.formations[fKey];
+      const templateFormation = formationGenerator ? formationGenerator(fKey, 0, rng) : GAME_DATA.formations[fKey];
       if (!Array.isArray(templateFormation)) continue;
 
       let wins = 0;
@@ -139,7 +143,8 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216, opts = {
             mag: base.mag + Number(a.mag || 0)
           };
         }
-        const simEnemies = JSON.parse(JSON.stringify(templateFormation));
+        const activeTpl = formationGenerator ? formationGenerator(fKey, run, rng) : templateFormation;
+        const simEnemies = JSON.parse(JSON.stringify(activeTpl));
         applyUnifiedSimStats(simParty, simEnemies);
         simParty.forEach(p => {
           p.statuses = { poison: 0, petrify: 0, confuse: 0 };
@@ -239,7 +244,7 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216, opts = {
               const eMult = calcCrystalMultiplier(enemy.crystal, defC);
               const vSt = actualVictim.statuses;
               const petrifyDef = vSt.petrify > 0 ? rCombat.petrifyPhysDefMult : 1.0;
-              const rawEDmg = Math.max(1, Math.round((rCombat.enemyBaseDmgMin + rng() * rCombat.enemyBaseDmgRand) * eMult * petrifyDef));
+              const rawEDmg = Math.max(1, Math.round((rCombat.enemyBaseDmgMin + rng() * rCombat.enemyBaseDmgRand) * (enemy.encounterAtkMult ?? 1.0) * eMult * petrifyDef));
               const dmg = actualVictim.isGuarding ? Math.max(1, Math.round((rawEDmg * 2) / 3)) : rawEDmg;
               actualVictim.hp = Math.max(0, Math.round(actualVictim.hp - dmg));
               if (actualVictim.hp > 0) {
@@ -450,4 +455,59 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216, opts = {
     })));
   }
   return { seed, runsPerFormation, results };
+}
+
+// B.2.2b: 1–6 隻隨機編組平衡模擬（各 1000 場，均衡配點，檢查勝率／回合／剩餘 HP%／封印窗口護欄）
+export function runRandomEncounterSim(runsPerCount = 1000, seed = 20261221, opts = {}) {
+  const poolKey = opts.poolKey || 'stress_300';
+  const keys = ['count_1_elite', 'count_2', 'count_3', 'count_4', 'count_5', 'count_6_ambush'];
+  const countMap = {
+    count_1_elite: { count: 1, isEliteEncounter: true, isAmbush: false },
+    count_2: { count: 2, isEliteEncounter: false, isAmbush: false },
+    count_3: { count: 3, isEliteEncounter: false, isAmbush: false },
+    count_4: { count: 4, isEliteEncounter: false, isAmbush: false },
+    count_5: { count: 5, isEliteEncounter: false, isAmbush: false },
+    count_6_ambush: { count: 6, isEliteEncounter: false, isAmbush: true }
+  };
+
+  const simOut = runBalanceSim(runsPerCount, seed, {
+    playerCreationAlloc: { vit: 6, str: 6, tgh: 6, spd: 6, mag: 6 },
+    ...opts,
+    formationKeys: keys,
+    formationGenerator: (fKey, _runIdx, rng) => {
+      const cfg = countMap[fKey] || { count: 3 };
+      return generateRandomEncounter({
+        poolKey,
+        count: cfg.count,
+        isEliteEncounter: cfg.isEliteEncounter,
+        isAmbush: cfg.isAmbush,
+        rng
+      }).enemies;
+    }
+  });
+
+  const rows = (simOut.results || []).map((row) => {
+    const isAmbush = row.formation === 'count_6_ambush';
+    const isElite = row.formation === 'count_1_elite';
+    const winOk = row.winRatePct >= 95;
+    const turnsOk = row.avgTurns >= 3.0 && row.avgTurns <= 5.0;
+    const hpOk = row.avgPartyHpPct >= 55 && row.avgPartyHpPct <= 80;
+    return {
+      ...row,
+      isElite,
+      isAmbush,
+      guardrails: {
+        winOk,
+        turnsOk,
+        hpOk,
+        allOk: winOk && turnsOk && hpOk
+      }
+    };
+  });
+
+  return {
+    ...simOut,
+    poolKey,
+    results: rows
+  };
 }

@@ -45,7 +45,7 @@ export function initPartyBattleUnits() {
       ensureStatuses(p.pet);
       p.pet.basePos = new THREE.Vector3(petX[idx], 0, petZ[idx]);
       const petSpriteId = p.pet.sourceUnitId || p.pet.id;
-      const petObj = createAnimatedBillboardUnit(petSpriteId, BATTLE_PET_SCALE);
+      const petObj = createAnimatedBillboardUnit(petSpriteId, BATTLE_PET_SCALE, { isElite: Boolean(p.pet.isElite) });
       p.pet.mesh = petObj.mesh;
       p.pet.animator = petObj.animator;
       p.pet.mesh.position.copy(p.pet.basePos);
@@ -62,7 +62,11 @@ export function initPartyBattleUnits() {
 }
 
 
-export function startBattleEncounter(formationKey = 'boss_sand', keepPartyStatus = true) {
+export function startBattleEncounter(formationOrPayload = 'boss_sand', keepPartyStatus = true) {
+  const isPayloadObj = Boolean(formationOrPayload && typeof formationOrPayload === 'object' && Array.isArray(formationOrPayload.enemies));
+  const formationKey = isPayloadObj ? (formationOrPayload.formationKey || 'random_encounter') : (formationOrPayload || 'boss_sand');
+  gameState.activeFormationKey = formationKey;
+  rt.activeEncounterPayload = isPayloadObj ? JSON.parse(JSON.stringify(formationOrPayload)) : null;
   if (!gameState.partyInitialized) initPartyBattleUnits();
 
   // 清除前一場戰鬥的敵方 3D 精靈並完整釋放幾何／材質／貼圖
@@ -111,8 +115,10 @@ export function startBattleEncounter(formationKey = 'boss_sand', keepPartyStatus
     }
   });
 
-  // 依 GAME_DATA.formations 生成本場敵方魔物與 3D 投影弱點 HUD
-  const formation = ENEMY_FORMATIONS[formationKey] || ENEMY_FORMATIONS.boss_sand;
+  // 依動態編組或 GAME_DATA.formations 生成本場敵方魔物與 3D 投影弱點 HUD
+  const formation = isPayloadObj
+    ? formationOrPayload.enemies
+    : (ENEMY_FORMATIONS[formationKey] || ENEMY_FORMATIONS.boss_sand);
   rt.enemyState = JSON.parse(JSON.stringify(formation));
   rt.enemyState.forEach((e) => applyDerivedStatsToUnit(e, { fullRestore: true }));
 
@@ -128,9 +134,9 @@ export function startBattleEncounter(formationKey = 'boss_sand', keepPartyStatus
     e.broken = false;
     e.charging = false;
 
-    const scaleFactor = e.isBoss ? BATTLE_BOSS_SCALE_MULT : BATTLE_ENEMY_SCALE_MULT;
+    const scaleFactor = (e.isBoss ? BATTLE_BOSS_SCALE_MULT : BATTLE_ENEMY_SCALE_MULT) * (e.slotScaleMult || 1.0);
     e.renderScale = Number(((e.scale || 1.65) * scaleFactor).toFixed(2));
-    const enObj = createAnimatedBillboardUnit(spriteKey, e.renderScale);
+    const enObj = createAnimatedBillboardUnit(spriteKey, e.renderScale, { isElite: Boolean(e.isElite) });
     e.mesh = enObj.mesh;
     e.animator = enObj.animator;
     e.mesh.position.copy(e.basePos);
@@ -143,7 +149,7 @@ export function startBattleEncounter(formationKey = 'boss_sand', keepPartyStatus
       const weakIcons = (e.weaknesses || []).map(w => `<div class="weak-icon">${PIXEL_ICONS[w] || ''}</div>`).join('');
       // 腳下 HUD：固定顯示護盾數字＋血條；名稱／水晶／捕獲率僅在被選中為目標時顯示
       const hud = document.createElement('div');
-      hud.className = 'enemy-hud';
+      hud.className = `enemy-hud${e.isElite ? ' is-elite' : ''}${rt.enemyState.length >= 5 ? ' is-crowd' : ''}`;
       hud.id = `hud-${e.id}`;
       hud.addEventListener('click', () => hooks.selectTarget(e.id));
       hud.innerHTML = `
@@ -152,7 +158,7 @@ export function startBattleEncounter(formationKey = 'boss_sand', keepPartyStatus
           <div class="enemy-hp-mini"><div class="enemy-hp-mini-fill" id="ehp-${e.id}" style="width:100%"></div></div>
         </div>
         <div class="enemy-target-meta">
-          <div class="enemy-name-tag">${e.name}</div>
+          <div class="enemy-name-tag">${e.isElite ? `<span class="elite-badge">${GAME_DATA.encounters?.elite?.badge || '★ 精英'}</span> ` : ''}${e.name}</div>
           <div class="enemy-crystal-badge">💎 ${formatCrystalLabel(e.crystal)}</div>
           <div class="capture-rate-pill ${e.isBoss ? 'boss-lock' : ''}" id="ecap-${e.id}">
             ${e.isBoss ? '🚫 BOSS 不可封印' : `🃏 捕獲率 ${calcCaptureRate(e)}%`}
@@ -163,7 +169,7 @@ export function startBattleEncounter(formationKey = 'boss_sand', keepPartyStatus
 
       // 頭頂 HUD：僅留弱點圖示一排與 Boss 蓄力警告（絕不遮住敵人本體）
       const hudTop = document.createElement('div');
-      hudTop.className = 'enemy-hud-top';
+      hudTop.className = `enemy-hud-top${e.isElite ? ' is-elite' : ''}${rt.enemyState.length >= 5 ? ' is-crowd' : ''}`;
       hudTop.id = `hud-top-${e.id}`;
       hudTop.addEventListener('click', () => hooks.selectTarget(e.id));
       hudTop.innerHTML = `
@@ -755,7 +761,16 @@ export async function runSealCardAction(act) {
       newPet.name = `${tpl.name} #${sameSpeciesCount + 1}`;
     }
     newPet.loyalty = tpl.loyalty ?? 72;
-    newPet.individualVariance = rollPetIndividualVariance();
+    const isEliteTarget = Boolean(target.isElite);
+    if (isEliteTarget) {
+      newPet.isElite = true;
+      const prefix = GAME_DATA.encounters?.elite?.prefix || '精英・';
+      if (!newPet.name.startsWith(prefix)) newPet.name = `${prefix}${newPet.name}`;
+    }
+    const eliteVarRange = isEliteTarget
+      ? (GAME_DATA.encounters?.elite?.petVarianceRange || { min: 1, max: 2 })
+      : null;
+    newPet.individualVariance = rollPetIndividualVariance(Math.random, eliteVarRange);
     applyDerivedStatsToUnit(newPet, { fullRestore: true });
     gameState.capturedPets.push(newPet);
     recordBestiary(key, 'captured');
@@ -1248,7 +1263,7 @@ export async function runEnemyAction(enemy) {
   const enemyCrystalMult = calcCrystalMultiplier(enemy.crystal, defCrystal);
   const victimSt = ensureStatuses(actualVictim);
   const petrifyDefMult = victimSt.petrify > 0 ? rCombat.petrifyPhysDefMult : 1.0;
-  const rawEnemyDmg = Math.max(1, Math.round((rCombat.enemyBaseDmgMin + Math.random() * rCombat.enemyBaseDmgRand) * enemyCrystalMult * petrifyDefMult));
+  const rawEnemyDmg = Math.max(1, Math.round((rCombat.enemyBaseDmgMin + Math.random() * rCombat.enemyBaseDmgRand) * (enemy.encounterAtkMult ?? 1.0) * enemyCrystalMult * petrifyDefMult));
   const dmg = applyGuardDamageReduction(rawEnemyDmg, actualVictim);
   actualVictim.hp = Math.max(0, Math.round(actualVictim.hp - dmg));
   const guardTag = actualVictim.isGuarding ? ' (🛡️防禦2/3)' : '';
@@ -1278,7 +1293,7 @@ export function resetBattle() {
   gameState.bossFirstEnrageDone = false;
   rt.desiredCamPos.copy(getBattleBaseCamPos());
   rt.desiredCamLook.copy(TARGET_CAM_LOOK);
-  startBattleEncounter(gameState.activeFormationKey || 'boss_sand', false);
+  startBattleEncounter(rt.activeEncounterPayload || gameState.activeFormationKey || 'boss_sand', false);
   hooks.showBanner('戰鬥已重置！留意敵我 10 點屬性水晶相剋與 BOSS 蓄力破盾打斷！');
 }
 

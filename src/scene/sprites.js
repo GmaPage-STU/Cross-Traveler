@@ -1082,20 +1082,67 @@ export function createSoftGlowSprite(hexColor = '#ffab40', size = 3.2, opacity =
   return sp;
 }
 
-export function createAnimatedBillboardUnit(unitId, size = 1.55) {
+export function createEliteTintedSheetCanvas(unitId) {
+  const baseCanvas = customSpriteRegistry[unitId]?.canvas || createUnitDefaultSheetCanvas(unitId);
+  const w = baseCanvas.width;
+  const h = baseCanvas.height;
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const ctx = out.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(baseCanvas, 0, 0);
+
+  // B.2.2b: 獨立色板轉換（金紅高光調，絕不污染普通版 canvas，亦非單純乘暗）
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const a = d[i + 3];
+    if (a < 16) continue;
+    const r = d[i];
+    const g = d[i + 1];
+    const b = d[i + 2];
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+    // 保留極深黑描邊（lum < 26）維持像素輪廓清晰
+    if (lum < 26) {
+      d[i] = Math.min(255, Math.round(r * 1.15 + 14));
+      d[i + 1] = Math.min(255, Math.round(g * 0.75 + 4));
+      d[i + 2] = Math.round(b * 0.65);
+      continue;
+    }
+    // 亮部偏向耀金色、中暗部偏向緋紅赤金，讓玩家一眼區分精英與普通個體
+    const t = Math.min(1, lum / 220);
+    const nr = Math.min(255, Math.round(135 + t * 120));
+    const ng = Math.min(255, Math.round(36 + t * t * 185));
+    const nb = Math.min(255, Math.round(18 + Math.max(0, t - 0.55) * 95));
+    d[i] = Math.round(r * 0.18 + nr * 0.82);
+    d[i + 1] = Math.round(g * 0.18 + ng * 0.82);
+    d[i + 2] = Math.round(b * 0.12 + nb * 0.88);
+  }
+  ctx.putImageData(imgData, 0, 0);
+  return out;
+}
+
+export function getSpriteCacheEntry(cacheKey) {
+  return customSpriteRegistry[cacheKey] || null;
+}
+
+export function createAnimatedBillboardUnit(unitId, size = 1.55, opts = {}) {
+  const isElite = Boolean(opts && opts.isElite);
+  const cacheKey = isElite ? `${unitId}__elite` : unitId;
   let tex, cols = 4, rows = 2;
-  if (customSpriteRegistry[unitId]) {
-    const reg = customSpriteRegistry[unitId];
+  if (customSpriteRegistry[cacheKey]) {
+    const reg = customSpriteRegistry[cacheKey];
     tex = reg.imageElement ? new THREE.Texture(reg.imageElement) : new THREE.CanvasTexture(reg.canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.needsUpdate = true;
     cols = reg.cols;
     rows = reg.rows;
   } else {
-    const sheetCanvas = createUnitDefaultSheetCanvas(unitId);
+    const sheetCanvas = isElite ? createEliteTintedSheetCanvas(unitId) : createUnitDefaultSheetCanvas(unitId);
     tex = new THREE.CanvasTexture(sheetCanvas);
     tex.colorSpace = THREE.SRGBColorSpace;
-    customSpriteRegistry[unitId] = { texture: tex, cols: 4, rows: 2, canvas: sheetCanvas };
+    customSpriteRegistry[cacheKey] = { texture: tex, cols: 4, rows: 2, canvas: sheetCanvas, isElite };
   }
 
   const animator = new SpriteSheetAnimator(tex, cols, rows, 5.5);
@@ -1122,3 +1169,357 @@ export function createAnimatedBillboardUnit(unitId, size = 1.55) {
   return { mesh, animator };
 }
 
+
+
+// ============================================================================
+// NPC 村民通用程序化像素造型系統（6 款基礎 × 參數化調色盤，4×2 Sheet，獨立快取）
+// ============================================================================
+export const VILLAGER_TYPES = ['elderA', 'elderB', 'man', 'woman', 'childA', 'childB'];
+
+export const VILLAGER_SIZE_BY_TYPE = {
+  elderA: 1.35,
+  elderB: 1.35,
+  man: 1.48,
+  woman: 1.48,
+  childA: 0.90,
+  childB: 0.90
+};
+
+export const VILLAGER_DEFAULT_PALETTES = {
+  elderA: { hair: '#eceff1', outfit: '#455a64', skin: '#f3cfb3', accent: '#8d6e63' },
+  elderB: { hair: '#cfd8dc', outfit: '#6a4c6e', skin: '#f5d4bc', accent: '#e57373' },
+  man:    { hair: '#4e342e', outfit: '#3b6e8c', skin: '#ecc098', accent: '#5d4037' },
+  woman:  { hair: '#6d4c41', outfit: '#b85042', skin: '#ffdbb8', accent: '#fff8e1' },
+  childA: { hair: '#3e2723', outfit: '#ef6c00', skin: '#ffdbb8', accent: '#37474f' },
+  childB: { hair: '#5d3428', outfit: '#ec407a', skin: '#ffe0c2', accent: '#fff59d' }
+};
+
+export function normalizeVillagerPalette(type = 'man', palette = {}) {
+  const t = VILLAGER_TYPES.includes(type) ? type : 'man';
+  const def = VILLAGER_DEFAULT_PALETTES[t];
+  const src = palette && typeof palette === 'object' ? palette : {};
+  return {
+    hair: String(src.hair || src.hairColor || def.hair).toLowerCase(),
+    outfit: String(src.outfit || src.outfitColor || def.outfit).toLowerCase(),
+    skin: String(src.skin || src.skinColor || def.skin).toLowerCase(),
+    accent: String(src.accent || def.accent).toLowerCase()
+  };
+}
+
+export function getVillagerCacheKey(type = 'man', palette = {}) {
+  const t = VILLAGER_TYPES.includes(type) ? type : 'man';
+  const pal = normalizeVillagerPalette(t, palette);
+  return `villager:${t}:${pal.hair}|${pal.outfit}|${pal.skin}|${pal.accent}`;
+}
+
+function drawVillagerPixelFrame(ctx, type, pal, f, isWaveRow) {
+  const R = (x, y, w, h, color) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h));
+  };
+
+  const hair = pal.hair;
+  const hairHi = _shadeHex(hair, 22);
+  const hairLo = _shadeHex(hair, -24);
+  const outfit = pal.outfit;
+  const outfitHi = _shadeHex(outfit, 18);
+  const outfitLo = _shadeHex(outfit, -24);
+  const skin = pal.skin;
+  const skinLo = _shadeHex(skin, -18);
+  const accent = pal.accent;
+  const accentLo = _shadeHex(accent, -22);
+  const shoeCol = '#5d4037';
+  const eyeCol = '#1e2736';
+
+  // 行走 2 幀（f=1 左腳前跨、f=3 右腳前跨；f=0/2 正面站立）
+  const leftStep = f === 1 ? -1 : (f === 3 ? 1 : 0);
+  const rightStep = f === 3 ? -1 : (f === 1 ? 1 : 0);
+  const bob = (f === 1 || f === 3) ? -1 : 0;
+  const waveLift = isWaveRow && (f === 1 || f === 2) ? -3 : 0;
+
+  if (type === 'elderA') {
+    // 老人 A：白髮＋長鬍鬚、拄拐杖、微微駝背、長袍
+    const x = 16, y = 11 + bob;
+    // 微駝背頭肩（頭微前傾下移）
+    R(x + 2, y + 1, 12, 4, hair);
+    R(x + 3, y + 0, 10, 2, hairHi);
+    R(x + 1, y + 4, 3, 4, hairLo);
+    R(x + 12, y + 4, 3, 4, hairLo);
+    // 臉部與濃眉慈眼
+    R(x + 3, y + 5, 10, 6, skin);
+    R(x + 4, y + 6, 3, 1, hair); // 白眉
+    R(x + 9, y + 6, 3, 1, hair);
+    R(x + 4, y + 7, 2, 2, eyeCol);
+    R(x + 10, y + 7, 2, 2, eyeCol);
+    // 長白鬍鬚
+    R(x + 3, y + 10, 10, 3, hair);
+    R(x + 4, y + 13, 8, 3, hairHi);
+    R(x + 5, y + 16, 6, 2, hairLo);
+    // 微駝背寬長袍與披肩
+    R(x + 1, y + 13, 14, 17, outfit);
+    R(x + 2, y + 13, 12, 4, outfitHi); // 肩背弧度
+    R(x + 6, y + 17, 4, 13, outfitLo); // 長袍中縫
+    R(x + 2, y + 22, 12, 2, accent);   // 腰帶
+    // 左手袖＋右手持木拐杖
+    R(x - 1, y + 15 + waveLift, 3, 8, outfitLo);
+    R(x - 1, y + 22 + waveLift, 2, 2, skin);
+    R(x + 14, y + 16, 3, 7, outfitLo);
+    R(x + 15, y + 21, 2, 2, skin);
+    // 木拐杖（彎柄＋直杖落地）
+    R(x + 16, y + 14, 4, 2, accent);
+    R(x + 18, y + 15, 2, 20, accent);
+    R(x + 18, y + 16, 1, 18, accentLo);
+    // 袍下雙鞋（左右交替）
+    R(x + 3, y + 30 + leftStep, 4, 4, shoeCol);
+    R(x + 9, y + 30 + rightStep, 4, 4, shoeCol);
+  } else if (type === 'elderB') {
+    // 老人 B：灰髮髻、暖色圍巾、微微駝背、長裙/長袍
+    const x = 16, y = 11 + bob;
+    // 頭頂圓髮髻
+    R(x + 5, y - 2, 6, 4, hairHi);
+    R(x + 6, y - 3, 4, 2, hair);
+    R(x + 2, y + 2, 12, 4, hair);
+    R(x + 1, y + 5, 3, 5, hairLo);
+    R(x + 12, y + 5, 3, 5, hairLo);
+    // 臉部（微笑）
+    R(x + 3, y + 6, 10, 6, skin);
+    R(x + 4, y + 8, 2, 2, eyeCol);
+    R(x + 10, y + 8, 2, 2, eyeCol);
+    R(x + 6, y + 10, 4, 1, skinLo);
+    // 暖色圍巾（垂墜一端）
+    R(x + 2, y + 12, 12, 3, accent);
+    R(x + 10, y + 14, 3, 6, accent);
+    R(x + 11, y + 15, 2, 5, accentLo);
+    // 微駝背長袍裙裝
+    R(x + 2, y + 15, 12, 10, outfit);
+    R(x + 1, y + 23, 14, 8, outfitLo);
+    R(x + 3, y + 24, 10, 7, outfit);
+    R(x + 1, y + 29, 14, 2, accent); // 裙邊飾條
+    // 雙手
+    R(x - 1, y + 16 + waveLift, 3, 7, outfitHi);
+    R(x - 1, y + 22 + waveLift, 2, 2, skin);
+    R(x + 14, y + 16, 3, 7, outfitHi);
+    R(x + 15, y + 22, 2, 2, skin);
+    // 雙鞋
+    R(x + 3, y + 31 + leftStep, 4, 3, shoeCol);
+    R(x + 9, y + 31 + rightStep, 4, 3, shoeCol);
+  } else if (type === 'man') {
+    // 男人：短髮、襯衫＋皮腰帶、長褲、壯實寬肩身形
+    const x = 15, y = 7 + bob;
+    // 俐落短髮
+    R(x + 3, y + 1, 12, 5, hair);
+    R(x + 4, y + 0, 10, 2, hairHi);
+    R(x + 2, y + 3, 2, 4, hairLo);
+    R(x + 14, y + 3, 2, 4, hairLo);
+    // 臉部
+    R(x + 4, y + 6, 10, 7, skin);
+    R(x + 5, y + 8, 2, 2, eyeCol);
+    R(x + 11, y + 8, 2, 2, eyeCol);
+    R(x + 7, y + 11, 4, 1, skinLo);
+    // 寬肩壯實襯衫＋背心領口＋腰帶
+    R(x + 1, y + 13, 16, 12, outfit);
+    R(x + 2, y + 13, 14, 3, outfitHi);
+    R(x + 7, y + 13, 4, 4, '#f5efe0'); // 襯衫領口
+    R(x + 2, y + 22, 14, 3, accent);   // 皮腰帶
+    R(x + 8, y + 22, 2, 3, '#ffd54f'); // 金屬皮帶扣
+    // 粗壯雙臂
+    R(x - 2, y + 14 + waveLift, 3, 9, outfitLo);
+    R(x - 2, y + 22 + waveLift, 3, 3, skin);
+    R(x + 17, y + 14, 3, 9, outfitLo);
+    R(x + 17, y + 22, 3, 3, skin);
+    // 長褲＋厚底靴（左右腳交替）
+    const pantCol = '#455a64';
+    const pantHi = '#546e7a';
+    R(x + 3, y + 25 + leftStep, 5, 9, pantCol);
+    R(x + 4, y + 25 + leftStep, 2, 8, pantHi);
+    R(x + 10, y + 25 + rightStep, 5, 9, pantCol);
+    R(x + 11, y + 25 + rightStep, 2, 8, pantHi);
+    R(x + 2, y + 34 + leftStep, 6, 4, shoeCol);
+    R(x + 10, y + 34 + rightStep, 6, 4, shoeCol);
+  } else if (type === 'woman') {
+    // 女人：長髮、連身裙＋圍裙、身形纖細
+    const x = 16, y = 7 + bob;
+    // 後層長髮
+    R(x + 1, y + 4, 14, 14, hairLo);
+    R(x + 2, y + 1, 12, 5, hair);
+    R(x + 3, y + 0, 10, 2, hairHi);
+    R(x + 1, y + 6, 3, 11, hair);
+    R(x + 12, y + 6, 3, 11, hair);
+    // 臉部（腮紅）
+    R(x + 3, y + 6, 10, 7, skin);
+    R(x + 4, y + 8, 2, 2, eyeCol);
+    R(x + 10, y + 8, 2, 2, eyeCol);
+    R(x + 4, y + 11, 2, 1, '#f48fb1');
+    R(x + 10, y + 11, 2, 1, '#f48fb1');
+    // 纖細連身裙＋白色圍裙
+    R(x + 3, y + 13, 10, 9, outfit);
+    R(x + 4, y + 13, 8, 2, outfitHi);
+    R(x + 2, y + 21, 12, 11, outfit);
+    R(x + 1, y + 28, 14, 4, outfitLo); // 裙擺微張
+    // 白色圍裙＋腰結
+    R(x + 4, y + 20, 8, 10, accent);
+    R(x + 3, y + 20, 10, 2, accent);
+    // 纖細雙臂
+    R(x + 0, y + 14 + waveLift, 3, 8, outfitHi);
+    R(x + 0, y + 21 + waveLift, 2, 2, skin);
+    R(x + 13, y + 14, 3, 8, outfitHi);
+    R(x + 14, y + 21, 2, 2, skin);
+    // 細腿與鞋
+    R(x + 4, y + 32 + leftStep, 3, 3, skin);
+    R(x + 9, y + 32 + rightStep, 3, 3, skin);
+    R(x + 3, y + 35 + leftStep, 4, 3, shoeCol);
+    R(x + 9, y + 35 + rightStep, 4, 3, shoeCol);
+  } else if (type === 'childA') {
+    // 小朋友 A：短髮、短褲、活潑張臂姿勢（配合 0.90 plane 呈現約成人 60% 身高）
+    const x = 16, y = 13 + bob;
+    // 蓬鬆短髮
+    R(x + 2, y + 0, 12, 5, hair);
+    R(x + 4, y - 1, 8, 2, hairHi);
+    R(x + 1, y + 3, 2, 3, hairLo);
+    R(x + 13, y + 3, 2, 3, hairLo);
+    // 圓潤童臉＋大眼
+    R(x + 2, y + 5, 12, 8, skin);
+    R(x + 4, y + 7, 2, 3, eyeCol);
+    R(x + 10, y + 7, 2, 3, eyeCol);
+    R(x + 4, y + 10, 2, 1, '#f48fb1');
+    R(x + 10, y + 10, 2, 1, '#f48fb1');
+    // 活潑上衣＋張開雙臂
+    R(x + 3, y + 13, 10, 9, outfit);
+    R(x + 5, y + 13, 6, 2, outfitHi);
+    const armBounce = (f === 1 || f === 3) ? -2 : 0;
+    R(x - 1, y + 13 + armBounce + waveLift, 4, 5, outfitHi);
+    R(x - 1, y + 17 + armBounce + waveLift, 2, 2, skin);
+    R(x + 13, y + 13 - armBounce, 4, 5, outfitHi);
+    R(x + 15, y + 17 - armBounce, 2, 2, skin);
+    // 短褲＋露小腿＋運動鞋
+    R(x + 3, y + 22, 10, 4, accent);
+    R(x + 4, y + 26 + leftStep, 3, 4, skin);
+    R(x + 9, y + 26 + rightStep, 3, 4, skin);
+    R(x + 3, y + 29 + leftStep, 4, 3, shoeCol);
+    R(x + 9, y + 29 + rightStep, 4, 3, shoeCol);
+  } else {
+    // 小朋友 B (childB)：雙辮／雙馬尾、可愛裙仔、活潑姿勢
+    const x = 16, y = 13 + bob;
+    const braidSway = (f === 1 || f === 3) ? 1 : 0;
+    // 雙馬尾／雙辮
+    R(x - 2, y + 3 + braidSway, 4, 9, hairLo);
+    R(x + 14, y + 3 - braidSway, 4, 9, hairLo);
+    R(x + 0, y + 3, 2, 2, accent); // 左髮飾
+    R(x + 14, y + 3, 2, 2, accent); // 右髮飾
+    // 瀏海與頂髮
+    R(x + 2, y + 0, 12, 5, hair);
+    R(x + 4, y - 1, 8, 2, hairHi);
+    // 圓潤童臉＋大眼＋腮紅
+    R(x + 2, y + 5, 12, 8, skin);
+    R(x + 4, y + 7, 2, 3, eyeCol);
+    R(x + 10, y + 7, 2, 3, eyeCol);
+    R(x + 3, y + 10, 2, 1, '#f48fb1');
+    R(x + 11, y + 10, 2, 1, '#f48fb1');
+    // 可愛裙仔＋領結
+    R(x + 3, y + 13, 10, 7, outfit);
+    R(x + 6, y + 13, 4, 2, accent);
+    R(x + 2, y + 19, 12, 7, outfit);
+    R(x + 1, y + 24, 14, 2, accent); // 裙邊花邊
+    // 活潑小手
+    const armBounce = (f === 1 || f === 3) ? -2 : 0;
+    R(x + 0, y + 14 + armBounce + waveLift, 3, 6, outfitHi);
+    R(x + 0, y + 19 + armBounce + waveLift, 2, 2, skin);
+    R(x + 13, y + 14 - armBounce, 3, 6, outfitHi);
+    R(x + 14, y + 19 - armBounce, 2, 2, skin);
+    // 小腿＋白襪小鞋
+    R(x + 4, y + 26 + leftStep, 3, 3, '#f5f5f5');
+    R(x + 9, y + 26 + rightStep, 3, 3, '#f5f5f5');
+    R(x + 3, y + 29 + leftStep, 4, 3, shoeCol);
+    R(x + 9, y + 29 + rightStep, 4, 3, shoeCol);
+  }
+}
+
+export function createVillagerSprite(type = 'man', palette = {}) {
+  const safeType = VILLAGER_TYPES.includes(type) ? type : 'man';
+  const pal = normalizeVillagerPalette(safeType, palette);
+  const cacheKey = getVillagerCacheKey(safeType, pal);
+  const defaultSize = VILLAGER_SIZE_BY_TYPE[safeType] || 1.48;
+
+  if (customSpriteRegistry[cacheKey] && customSpriteRegistry[cacheKey].canvas) {
+    const reg = customSpriteRegistry[cacheKey];
+    return {
+      cacheKey,
+      type: safeType,
+      palette: pal,
+      canvas: reg.canvas,
+      cols: reg.cols,
+      rows: reg.rows,
+      defaultSize
+    };
+  }
+
+  const fw = 48, fh = 48, cols = 4, rows = 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = fw * cols;
+  canvas.height = fh * rows;
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      ctx.save();
+      ctx.translate(col * fw, row * fh);
+      drawVillagerPixelFrame(ctx, safeType, pal, col, row === 1);
+      ctx.restore();
+    }
+  }
+
+  applyPixelOutline(canvas, cols, rows);
+
+  // 快取只存共用 canvas，每次建立 billboard mesh 時各自 new CanvasTexture，避免離場 dispose 影響快取
+  customSpriteRegistry[cacheKey] = {
+    texture: null,
+    cols,
+    rows,
+    canvas,
+    isVillager: true,
+    villagerType: safeType
+  };
+
+  return {
+    cacheKey,
+    type: safeType,
+    palette: pal,
+    canvas,
+    cols,
+    rows,
+    defaultSize
+  };
+}
+
+export function createVillagerBillboardUnit(type = 'man', palette = {}, sizeOverride = null) {
+  const sp = createVillagerSprite(type, palette);
+  const size = Number(sizeOverride) > 0 ? Number(sizeOverride) : sp.defaultSize;
+  const tex = new THREE.CanvasTexture(sp.canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+
+  // 村民只播 row 0 站立／行走循環，不播 attack row
+  const animator = new SpriteSheetAnimator(tex, sp.cols, sp.rows, 4.2);
+  const geo = new THREE.PlaneGeometry(size, size);
+  geo.translate(0, size / 2, 0);
+
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    alphaTest: 0.5,
+    roughness: 0.82,
+    metalness: 0.0,
+    side: THREE.DoubleSide
+  });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  mesh.customDepthMaterial = new THREE.MeshDepthMaterial({
+    depthPacking: THREE.RGBADepthPacking,
+    map: tex,
+    alphaTest: 0.5
+  });
+
+  return { mesh, animator, cacheKey: sp.cacheKey, size };
+}

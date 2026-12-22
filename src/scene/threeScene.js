@@ -47,9 +47,10 @@ export function getBattleBaseCamPos() {
   const pos = BASE_CAM_POS.clone();
   if (aspect < 0.75) {
     // B.2.2a: 手機直屏 (390x844) 搭配 FOV 47° + 適度拉遠與 X 軸置中，令敵我全員完整入鏡
-    pos.z += 24.0;
-    pos.y += 4.6;
-    pos.x = -0.9;
+    const crowdExtra = (Array.isArray(rt.enemyState) && rt.enemyState.length >= 5) ? 4.5 : 0;
+    pos.z += 24.0 + crowdExtra;
+    pos.y += 4.6 + crowdExtra * 0.25;
+    pos.x = -0.9 - (crowdExtra > 0 ? 0.5 : 0);
   } else if (aspect < 1.15) {
     const extraZ = Math.min(11.5, (1.15 - aspect) * 14.8);
     pos.z += extraZ;
@@ -331,7 +332,9 @@ export function updateDevFpsHud() {
   const calls = (rt.renderer && rt.renderer.info && rt.renderer.info.render) ? rt.renderer.info.render.calls : 0;
   const chunkTag = (gameState && gameState.activeChunkMap && typeof window !== 'undefined' && window.getMapEngineStats)
     ? ` · Chunk:${window.getMapEngineStats().loadedChunks}` : '';
-  el.innerText = `📊 FPS ${Math.round(qualityState.currentFps)} (5s:${qualityState.avgFps5s.toFixed(0)}) · DC:${calls}${chunkTag} · 畫質:${cfg.label} · DPR:${dpr.toFixed(1)} · Geo:${mem.geometries} Tex:${mem.textures}${pendingTag}`;
+  const mobTag = (gameState && gameState.activeChunkMap && typeof window !== 'undefined' && window.getSpawnManagerStats)
+    ? (() => { const s = window.getSpawnManagerStats(); return ` · Mob:${s.aliveCount}(★${s.eliteCount})`; })() : '';
+  el.innerText = `📊 FPS ${Math.round(qualityState.currentFps)} (5s:${qualityState.avgFps5s.toFixed(0)}) · DC:${calls}${chunkTag}${mobTag} · 畫質:${cfg.label} · DPR:${dpr.toFixed(1)} · Geo:${mem.geometries} Tex:${mem.textures}${pendingTag}`;
 }
 
 export function recordPerfFrame(rawDt) {
@@ -748,6 +751,12 @@ export function initThreeHD2D() {
 
   window.addEventListener('resize', () => {
     syncRendererViewportAndDPR();
+    if (gameState.mode === 'BATTLE' && rt.camera) {
+      const bp = getBattleBaseCamPos();
+      rt.desiredCamPos.copy(bp);
+      rt.camera.position.copy(bp);
+      rt.camera.lookAt(TARGET_CAM_LOOK);
+    }
   });
 }
 

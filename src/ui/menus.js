@@ -1361,6 +1361,16 @@ export function renderSettingsModal() {
       </div>
       <div class="settings-row">
         <div class="settings-row-info">
+          <span class="settings-row-title">隨機編組與精英測試</span>
+          <span class="settings-row-desc">${(() => { const st = typeof window !== 'undefined' && window.getSpawnManagerStats ? window.getSpawnManagerStats() : null; return st && st.active ? `目前存活敵人 ${st.aliveCount} 隻（精英 ${st.eliteCount}）· 目標 ${st.minCount}-${st.maxCount}` : '直接觸發 1 隻精英戰或 6 隻伏擊戰驗收'; })()}</span>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:nowrap;">
+          <button type="button" class="settings-toggle-btn action" id="btn-gm-elite-test" data-action="gmTriggerEliteBattle" style="white-space:nowrap;">★ 精英單體</button>
+          <button type="button" class="settings-toggle-btn action" id="btn-gm-ambush-test" data-action="gmTriggerAmbushBattle" style="white-space:nowrap;">⚠️ 6隻伏擊</button>
+        </div>
+      </div>
+      <div class="settings-row">
+        <div class="settings-row-info">
           <span class="settings-row-title">開發工坊快捷鈕</span>
           <span class="settings-row-desc">顯示或隱藏頂部 VFX 特效工坊與 Sprite 工坊入口</span>
         </div>
@@ -2867,4 +2877,219 @@ export async function gmToggleStressMap() {
     await enterChunkMapZone('stress_300');
   }
   if (typeof renderSettingsModal === 'function') renderSettingsModal();
+}
+
+export async function gmTriggerEliteBattle() {
+  closeFieldBagModal(true);
+  if (typeof window !== 'undefined' && typeof window.triggerRandomEncounter === 'function') {
+    return await window.triggerRandomEncounter({ count: 1, isElite: true });
+  }
+  return { ok: false };
+}
+
+export async function gmTriggerAmbushBattle() {
+  closeFieldBagModal(true);
+  if (typeof window !== 'undefined' && typeof window.triggerRandomEncounter === 'function') {
+    return await window.triggerRandomEncounter({ count: 6, isAmbush: true });
+  }
+  return { ok: false };
+}
+
+// =========================================================================
+// B.2.2c1: 基礎 NPC 對話與店舖購買系統（獨立於營火商店，零原生彈窗）
+// =========================================================================
+let _npcDialogState = {
+  open: false,
+  npc: null,
+  mode: 'talk',
+  shopId: null,
+  lineIdx: 0,
+  feedback: '',
+  feedbackWarn: false
+};
+
+export function isNpcDialogOpen() {
+  const el = document.getElementById('npc-dialog-modal');
+  return Boolean(_npcDialogState.open && el && el.classList.contains('open'));
+}
+
+export function openNpcDialog(opts = {}) {
+  if ((typeof rt.isTransitioning !== 'undefined' && rt.isTransitioning) || gameState.mode !== 'OVERWORLD') {
+    return { ok: false, reason: 'not_overworld' };
+  }
+  if (typeof isCampfireModalOpen === 'function' && isCampfireModalOpen()) closeCampfireModal();
+  if (typeof isFieldBagModalOpen === 'function' && isFieldBagModalOpen()) closeFieldBagModal(true);
+  if (typeof isPlayerModalOpen === 'function' && isPlayerModalOpen()) closePlayerModal(true);
+  if (typeof isPetModalOpen === 'function' && isPetModalOpen()) closePetModal(true);
+  if (typeof isPartyModalOpen === 'function' && isPartyModalOpen()) closePartyModal(true);
+  if (typeof isVictoryModalOpen === 'function' && isVictoryModalOpen()) closeVictoryModal(true);
+  if (typeof isSettingsModalOpen === 'function' && isSettingsModalOpen()) closeSettingsModal(true);
+
+  if (typeof owKeys !== 'undefined') owKeys.up = owKeys.down = owKeys.left = owKeys.right = false;
+  if (typeof resetOverworldJoystick === 'function') resetOverworldJoystick();
+
+  const shopId = opts.shopId || opts.npc?.shopId || null;
+  const shopCfg = shopId ? GAME_DATA.shops?.[shopId] : null;
+  const mode = (opts.mode === 'shop' && shopCfg) ? 'shop' : 'talk';
+  const npc = opts.npc || {
+    id: shopId || 'npc',
+    name: shopCfg?.keeperName || '旅人',
+    dialog: shopCfg ? [shopCfg.greeting] : ['願風指引你的旅程。']
+  };
+
+  _npcDialogState = {
+    open: true,
+    npc,
+    mode,
+    shopId: shopCfg ? shopCfg.id : null,
+    lineIdx: 0,
+    feedback: '',
+    feedbackWarn: false
+  };
+
+  const el = document.getElementById('npc-dialog-modal');
+  if (el) el.classList.add('open');
+  if (!opts.silent && typeof soundFX !== 'undefined' && soundFX.play) soundFX.play('ui');
+  renderNpcDialog();
+  return { ok: true, mode, npcId: npc.id, shopId: _npcDialogState.shopId };
+}
+
+export function closeNpcDialog(silent = false) {
+  const el = document.getElementById('npc-dialog-modal');
+  const wasOpen = Boolean(_npcDialogState.open || (el && el.classList.contains('open')));
+  _npcDialogState.open = false;
+  if (el) el.classList.remove('open');
+  if (!silent && wasOpen && typeof soundFX !== 'undefined' && soundFX.play) soundFX.play('ui');
+  return { ok: true, wasOpen };
+}
+
+export function nextNpcDialogLine() {
+  if (!_npcDialogState.open || !_npcDialogState.npc) return;
+  const lines = Array.isArray(_npcDialogState.npc.dialog) && _npcDialogState.npc.dialog.length > 0
+    ? _npcDialogState.npc.dialog
+    : ['……'];
+  if (_npcDialogState.lineIdx + 1 < lines.length) {
+    _npcDialogState.lineIdx += 1;
+    if (typeof soundFX !== 'undefined' && soundFX.play) soundFX.play('ui');
+    renderNpcDialog();
+  } else {
+    closeNpcDialog();
+  }
+}
+
+export function buyFromNpcShop(itemId, qty = 1, shopIdOverride = null, silent = false) {
+  const shopId = shopIdOverride || _npcDialogState.shopId || 'desert_item_shop';
+  const shopCfg = GAME_DATA.shops?.[shopId];
+  if (!shopCfg || !Array.isArray(shopCfg.catalog)) {
+    return { ok: false, reason: 'shop_not_found' };
+  }
+  const entry = shopCfg.catalog.find((c) => c.id === itemId);
+  if (!entry) {
+    return { ok: false, reason: 'item_not_found' };
+  }
+  const count = Math.max(1, Math.floor(Number(qty || 1)));
+  const totalCost = entry.price * count;
+
+  if (gameState.gold < totalCost) {
+    const warnMsg = `💰 金幣不足！購買【${entry.name}】需要 $${totalCost}，目前僅有 $${gameState.gold}。`;
+    _npcDialogState.feedback = warnMsg;
+    _npcDialogState.feedbackWarn = true;
+    if (!silent && typeof soundFX !== 'undefined' && soundFX.play) soundFX.play('error');
+    if (!silent && typeof showBanner === 'function') showBanner(warnMsg);
+    if (_npcDialogState.open) renderNpcDialog();
+    return { ok: false, reason: 'insufficient_gold', needed: totalCost, gold: gameState.gold };
+  }
+
+  gameState.gold -= totalCost;
+  let newStock = 0;
+  if (entry.kind === 'seal_card') {
+    gameState.sealCards = (gameState.sealCards || 0) + count;
+    newStock = gameState.sealCards;
+  } else {
+    if (!gameState.inventory) gameState.inventory = {};
+    const key = entry.itemId || entry.id;
+    gameState.inventory[key] = (gameState.inventory[key] || 0) + count;
+    newStock = gameState.inventory[key];
+  }
+
+  const okMsg = `✅ 已購買【${entry.name}】×${count}（花費 $${totalCost}，目前持有 ${newStock}）`;
+  _npcDialogState.feedback = okMsg;
+  _npcDialogState.feedbackWarn = false;
+
+  const goldEl = document.getElementById('ow-gold-count');
+  if (goldEl) goldEl.innerText = `$${gameState.gold}`;
+  const cardEl = document.getElementById('ow-card-count');
+  if (cardEl) cardEl.innerText = gameState.sealCards;
+  if (typeof renderPartyPanel === 'function') renderPartyPanel();
+  if (!silent && typeof soundFX !== 'undefined' && soundFX.play) soundFX.play('heal');
+  if (!silent && typeof showBanner === 'function') showBanner(okMsg);
+  if (_npcDialogState.open) renderNpcDialog();
+
+  return { ok: true, itemId: entry.id, qty: count, cost: totalCost, gold: gameState.gold, stock: newStock };
+}
+
+export function renderNpcDialog() {
+  const titleEl = document.getElementById('npc-dialog-title');
+  const walletEl = document.getElementById('npc-wallet-label');
+  const bodyEl = document.getElementById('npc-dialog-body');
+  const hintEl = document.getElementById('npc-dialog-hint');
+  if (!bodyEl || !_npcDialogState.npc) return;
+
+  const npc = _npcDialogState.npc;
+  const shopCfg = _npcDialogState.shopId ? GAME_DATA.shops?.[_npcDialogState.shopId] : null;
+  const isShop = _npcDialogState.mode === 'shop' && Boolean(shopCfg);
+
+  if (titleEl) {
+    titleEl.textContent = isShop ? `🛍️ ${shopCfg.name}` : `💬 ${npc.name}`;
+  }
+  if (walletEl) {
+    walletEl.textContent = `💰 $${gameState.gold} · 🃏 ${gameState.sealCards} 張`;
+  }
+  if (hintEl) {
+    hintEl.textContent = isShop ? '點擊購買即可即時入袋 · 按 [ESC] 關閉' : '點擊下一句或按 [ESC] 關閉';
+  }
+
+  const lines = Array.isArray(npc.dialog) && npc.dialog.length > 0 ? npc.dialog : [shopCfg?.greeting || '歡迎光臨！'];
+  const curIdx = Math.min(_npcDialogState.lineIdx, lines.length - 1);
+  const curText = lines[curIdx];
+
+  let dialogHtml = `
+    <div class="npc-dialog-bubble">
+      <div class="npc-speaker-name">${npc.name}</div>
+      <div class="npc-dialog-text">${curText}</div>
+      ${!isShop && lines.length > 1 ? `
+        <div class="npc-dialog-pager">
+          <span style="font-size:10.5px;color:#90a4ae;">${curIdx + 1} / ${lines.length}</span>
+          <button type="button" class="mini-action-btn gold" data-action="nextNpcDialogLine">${curIdx + 1 < lines.length ? '下一句 ▸' : '結束對話'}</button>
+        </div>
+      ` : ''}
+    </div>
+  `;
+
+  if (isShop && shopCfg) {
+    const fbHtml = _npcDialogState.feedback
+      ? `<div class="npc-shop-feedback ${_npcDialogState.feedbackWarn ? 'warn' : ''}">${_npcDialogState.feedback}</div>`
+      : '';
+    const rowsHtml = shopCfg.catalog.map((entry) => {
+      const owned = entry.kind === 'seal_card'
+        ? (gameState.sealCards || 0)
+        : (gameState.inventory?.[entry.itemId || entry.id] || 0);
+      const canAfford = gameState.gold >= entry.price;
+      return `
+        <div class="npc-shop-row">
+          <div class="npc-shop-info">
+            <div class="npc-shop-name-line">
+              <span>${entry.name}</span>
+              <span class="npc-shop-stock">持有 ${owned}</span>
+            </div>
+            <div class="npc-shop-desc">${entry.desc}</div>
+          </div>
+          <button type="button" class="npc-buy-btn ${canAfford ? '' : 'poor'}" data-action="buyFromNpcShop" data-arg="${entry.id}">買入 $${entry.price}</button>
+        </div>
+      `;
+    }).join('');
+    bodyEl.innerHTML = `${dialogHtml}${fbHtml}<div class="npc-shop-list">${rowsHtml}</div>`;
+  } else {
+    bodyEl.innerHTML = dialogHtml;
+  }
 }

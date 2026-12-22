@@ -7,11 +7,15 @@ import { gameState, rt, qualityState } from './core/state.js';
 import { registerHooks, registerActions, bindDelegatedEvents } from './core/hooks.js';
 import { CommandDispatcher, debugTestRemotePacket } from './core/dispatcher.js';
 import * as sceneMod from './scene/threeScene.js';
+import * as spritesMod from './scene/sprites.js';
 import * as overworldMod from './world/overworld.js';
 import { disposeChunkMap, getMapEngineStats, initChunkMap, isTileWalkable, updateChunkMapAtTile } from './world/mapEngine.js';
+import * as spawnManagerMod from './world/spawnManager.js';
+import * as interiorManagerMod from './world/interiorManager.js';
+import * as encounterGenMod from './battle/encounterGen.js';
 import * as aiMod from './battle/ai.js';
 import * as combatMod from './battle/combat.js';
-import { runBalanceSim } from './battle/sim.js';
+import { runBalanceSim, runRandomEncounterSim } from './battle/sim.js';
 import * as battleUIMod from './ui/battleUI.js';
 import * as menusMod from './ui/menus.js';
 import { runSmokeTest } from './dev/smokeTest.js';
@@ -97,6 +101,13 @@ registerActions({
   toggleDevToolsFromSettings: () => menusMod.toggleDevToolsFromSettings(),
   gmSwitchPlayerJob: (jobId) => menusMod.gmSwitchPlayerJob(jobId),
   gmToggleStressMap: () => menusMod.gmToggleStressMap(),
+  gmTriggerEliteBattle: () => menusMod.gmTriggerEliteBattle(),
+  gmTriggerAmbushBattle: () => menusMod.gmTriggerAmbushBattle(),
+  closeNpcDialog: () => menusMod.closeNpcDialog(),
+  nextNpcDialogLine: () => menusMod.nextNpcDialogLine(),
+  buyFromNpcShop: (id) => menusMod.buyFromNpcShop(id, 1),
+  enterInteriorMap: (mapId) => overworldMod.enterInteriorMap(mapId),
+  exitInteriorMap: () => overworldMod.exitInteriorMap(),
   toggleBattleEntranceEnabled: () => menusMod.toggleBattleEntranceEnabled(),
   skipBattleEntrance: () => combatMod.skipBattleEntrance(),
   gmSkipCreation: () => menusMod.gmSkipCreation(),
@@ -172,9 +183,12 @@ function animate() {
 
   // 平滑更新大招暗場環境光與區域光照基準 (地城幽暗冷調 vs 荒漠暖黃昏)
   rt.currentLightScale += (rt.targetLightScale - rt.currentLightScale) * 0.12;
-  const isDunMode = gameState.zone === 'dungeon';
-  const baseHemi = isDunMode ? (gameState.mode === 'OVERWORLD' ? 0.18 : 0.34) : 0.72;
-  const baseDir = isDunMode ? (gameState.mode === 'OVERWORLD' ? 0.28 : 0.62) : 1.48;
+  const activeChunkMeta = gameState.activeChunkMap ? GAME_DATA.maps?.definitions?.[gameState.activeChunkMap] : null;
+  const isInteriorMode = gameState.mode === 'OVERWORLD' && Boolean(activeChunkMeta && activeChunkMeta.mode === 'interior');
+  const isCaveMode = Boolean(activeChunkMeta && activeChunkMeta.lighting === 'cave_dim');
+  const isDunMode = !isInteriorMode && !isCaveMode && gameState.zone === 'dungeon';
+  const baseHemi = isInteriorMode ? 0.92 : (isCaveMode ? (gameState.mode === 'OVERWORLD' ? 0.45 : 0.56) : (isDunMode ? (gameState.mode === 'OVERWORLD' ? 0.18 : 0.34) : 0.72));
+  const baseDir = isInteriorMode ? 1.25 : (isCaveMode ? (gameState.mode === 'OVERWORLD' ? 0.72 : 0.95) : (isDunMode ? (gameState.mode === 'OVERWORLD' ? 0.28 : 0.62) : 1.48));
   const lc = sceneMod.LIGHT_CALIBRATION;
   if (rt.hemiLight) rt.hemiLight.intensity = baseHemi * lc.hemiMult * rt.currentLightScale;
   if (rt.dirLight) rt.dirLight.intensity = baseDir * lc.dirMult * rt.currentLightScale;
@@ -364,6 +378,31 @@ window.startBattleEncounter = combatMod.startBattleEncounter;
 window.getMapEngineStats = getMapEngineStats;
 window.enterChunkMapZone = overworldMod.enterChunkMapZone;
 window.exitChunkMapZone = overworldMod.exitChunkMapZone;
+window.enterVillage = (spawnOverride) => overworldMod.enterChunkMapZone('village_200', spawnOverride);
+window.enterCave = (spawnOverride) => overworldMod.enterChunkMapZone('cave_100', spawnOverride);
+window.enterOverworld300 = (spawnOverride) => overworldMod.enterChunkMapZone('overworld_300', spawnOverride);
+window.enterCity300 = (spawnOverride) => overworldMod.enterChunkMapZone('city_300', spawnOverride);
+window.triggerCaveGather = interiorManagerMod.triggerCaveGather;
+window.triggerCaveChest = interiorManagerMod.triggerCaveChest;
+window.triggerRandomEncounter = overworldMod.triggerRandomEncounter;
+window.ensureDebugEliteOnChunkMap = overworldMod.ensureDebugEliteOnChunkMap;
+window.getSpawnManagerStats = spawnManagerMod.getSpawnManagerStats;
+window.getSpawnedEnemies = spawnManagerMod.getSpawnedEnemies;
+window.generateRandomEncounter = encounterGenMod.generateRandomEncounter;
+window.runRandomEncounterSim = runRandomEncounterSim;
+window.returnToOverworld = overworldMod.returnToOverworld;
+window.escapeToOverworld = overworldMod.escapeToOverworld;
+window.enterInteriorMap = overworldMod.enterInteriorMap;
+window.exitInteriorMap = overworldMod.exitInteriorMap;
+window.openNpcDialog = menusMod.openNpcDialog;
+window.closeNpcDialog = menusMod.closeNpcDialog;
+window.buyFromNpcShop = menusMod.buyFromNpcShop;
+window.getInteriorStats = interiorManagerMod.getInteriorStats;
+window.createVillagerSprite = spritesMod.createVillagerSprite;
+window.createVillagerBillboardUnit = spritesMod.createVillagerBillboardUnit;
+window.VILLAGER_TYPES = spritesMod.VILLAGER_TYPES;
+window.VILLAGER_SIZE_BY_TYPE = spritesMod.VILLAGER_SIZE_BY_TYPE;
+window.__devState = { gameState, rt };
 
 // 5. Boot
 function bootGame() {
