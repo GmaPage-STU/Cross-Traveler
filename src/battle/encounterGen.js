@@ -41,7 +41,7 @@ export function generateRandomEncounter(options = {}) {
   const templates = encCfg.enemyTemplates || {};
   const slotsTable = encCfg.slots || {};
   const scalingTable = encCfg.scaling || {};
-  const eliteCfg = encCfg.elite || { prefix: '精英・', badge: '★ 精英', cacheSuffix: '__elite' };
+  const eliteCfg = encCfg.elite || { prefix: '', badge: '', cacheSuffix: '__elite' };
 
   const pool = (Array.isArray(pools[poolKey]) && pools[poolKey].length > 0)
     ? pools[poolKey]
@@ -99,8 +99,8 @@ export function generateRandomEncounter(options = {}) {
     const isElite = eliteIndices.has(idx);
     speciesSeen[tplKey] = (speciesSeen[tplKey] || 0) + 1;
 
-    const suffix = (!isElite && speciesTotal[tplKey] > 1) ? ` ${letters[(speciesSeen[tplKey] - 1) % letters.length]}` : '';
-    const displayName = `${isElite ? (eliteCfg.prefix || '精英・') : ''}${tpl.name}${suffix}`;
+    const suffix = (speciesTotal[tplKey] > 1) ? ` ${letters[(speciesSeen[tplKey] - 1) % letters.length]}` : '';
+    const displayName = `${tpl.name}${suffix}`;
 
     const shieldVal = (scaleCfg.shieldMin || 5) + (shieldSpan > 0 ? Math.floor(rng() * (shieldSpan + 1)) : 0);
     const scaledHpScale = Number(((tpl.hpScale || 2.5) * (scaleCfg.hpMult || 1.0)).toFixed(4));
@@ -130,7 +130,7 @@ export function generateRandomEncounter(options = {}) {
   const label = isAmbush
     ? `⚠️ 伏擊警報！遭遇 ${count} 隻魔物包圍！`
     : (count === 1 && enemies[0]?.isElite
-      ? `★ 遭遇精英個體【${enemies[0].name}】！`
+      ? `遭遇強敵【${enemies[0].name}】！`
       : `⚔️ 遭遇 ${count} 隻野生魔物編組！`);
 
   return {

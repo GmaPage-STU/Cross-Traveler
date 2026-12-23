@@ -1,12 +1,12 @@
 import * as THREE from 'three';
-import { BESTIARY_CATALOG, CAPTURED_MONSTER_TEMPLATES, ENEMY_FORMATIONS, ITEM_CATALOG, PARTY_TEMPLATE, STATUS_META } from '../data/gameData.js';
+import { BESTIARY_CATALOG, CAPTURED_MONSTER_TEMPLATES, ENEMY_FORMATIONS, GAME_DATA, ITEM_CATALOG, PARTY_TEMPLATE, STATUS_META } from '../data/gameData.js';
 import { GAME_RULES, PIXEL_ICONS, applyDerivedStatsToUnit, applyGuardDamageReduction, calcCaptureRate, calcCrystalMultiplier, clearUnitStatuses, ensureStatuses, formatCrystalLabel, recordBestiary, resolveUnitCrystalElements, rollPetIndividualVariance, soundFX } from '../data/rules.js';
 import { hooks } from '../core/hooks.js';
-import { gameState, rt, syncActivePetToBag } from '../core/state.js';
+import { gameState, owKeys, rt, syncActivePetToBag } from '../core/state.js';
 import { CommandDispatcher } from '../core/dispatcher.js';
 import { createAnimatedBillboardUnit } from '../scene/sprites.js';
-import { BATTLE_BOSS_SCALE_MULT, BATTLE_CENTER_STAGE_POS, BATTLE_ENEMY_SCALE_MULT, BATTLE_HERO_SCALE, BATTLE_HERO_X, BATTLE_HERO_Z, BATTLE_PET_SCALE, BATTLE_PET_X, BATTLE_PET_Z, TARGET_CAM_LOOK, disposeObject3D, flushPendingQualityDowngrade, getBattleBaseCamPos, triggerDarkStageCast } from '../scene/threeScene.js';
-import { returnToOverworld } from '../world/overworld.js';
+import { BATTLE_BOSS_SCALE_MULT, BATTLE_CENTER_STAGE_POS, BATTLE_ENEMY_SCALE_MULT, BATTLE_HERO_SCALE, BATTLE_HERO_X, BATTLE_HERO_Z, BATTLE_PET_SCALE, BATTLE_PET_X, BATTLE_PET_Z, TARGET_CAM_LOOK, computeBattleEntranceCameraPose, disposeObject3D, flushPendingQualityDowngrade, getBattleBaseCamPos, triggerDarkStageCast } from '../scene/threeScene.js';
+import { resetOverworldJoystick, returnToOverworld } from '../world/overworld.js';
 import { decideAITeammateAction, spawnSpeechBubble } from './ai.js';
 
 export function initPartyBattleUnits() {
@@ -62,7 +62,7 @@ export function initPartyBattleUnits() {
 }
 
 
-export function startBattleEncounter(formationOrPayload = 'boss_sand', keepPartyStatus = true) {
+export function startBattleEncounter(formationOrPayload = 'boss_sand', keepPartyStatus = true, opts = {}) {
   const isPayloadObj = Boolean(formationOrPayload && typeof formationOrPayload === 'object' && Array.isArray(formationOrPayload.enemies));
   const formationKey = isPayloadObj ? (formationOrPayload.formationKey || 'random_encounter') : (formationOrPayload || 'boss_sand');
   gameState.activeFormationKey = formationKey;
@@ -120,6 +120,7 @@ export function startBattleEncounter(formationOrPayload = 'boss_sand', keepParty
     ? formationOrPayload.enemies
     : (ENEMY_FORMATIONS[formationKey] || ENEMY_FORMATIONS.boss_sand);
   rt.enemyState = JSON.parse(JSON.stringify(formation));
+  assignEnemyRollCallLabels(rt.enemyState);
   rt.enemyState.forEach((e) => applyDerivedStatsToUnit(e, { fullRestore: true }));
 
   const overlayEl = document.getElementById('enemy-overlays');
@@ -158,11 +159,7 @@ export function startBattleEncounter(formationOrPayload = 'boss_sand', keepParty
           <div class="enemy-hp-mini"><div class="enemy-hp-mini-fill" id="ehp-${e.id}" style="width:100%"></div></div>
         </div>
         <div class="enemy-target-meta">
-          <div class="enemy-name-tag">${e.isElite ? `<span class="elite-badge">${GAME_DATA.encounters?.elite?.badge || '★ 精英'}</span> ` : ''}${e.name}</div>
-          <div class="enemy-crystal-badge">💎 ${formatCrystalLabel(e.crystal)}</div>
-          <div class="capture-rate-pill ${e.isBoss ? 'boss-lock' : ''}" id="ecap-${e.id}">
-            ${e.isBoss ? '🚫 BOSS 不可封印' : `🃏 捕獲率 ${calcCaptureRate(e)}%`}
-          </div>
+          <div class="enemy-name-tag">${e.name}</div>
         </div>
       `;
       overlayEl.appendChild(hud);
@@ -193,12 +190,249 @@ export function startBattleEncounter(formationOrPayload = 'boss_sand', keepParty
   if (rt.sealGroundRing) rt.sealGroundRing.visible = false;
   if (typeof hooks.syncBattleTargetMarker === 'function') hooks.syncBattleTargetMarker(0);
 
-  const entranceEnabled = (!gameState.settings || gameState.settings.battleEntranceEnabled !== false);
+  const entranceEnabled = (!opts || !opts.skipEntrance) && (!gameState.settings || gameState.settings.battleEntranceEnabled !== false);
   if (entranceEnabled) {
     startBattleEntrance(Boolean(boss), boss?.name || '');
   } else {
     finishBattleEntrance(true);
   }
+}
+
+const ROLLCALL_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+
+// 戰鬥打磨 1/6：為同名多隻敵人加上 A/B/C 編號並持久化於敵人實例（供入場報名與後續目標名牌共用）
+export function assignEnemyRollCallLabels(enemies = []) {
+  if (!Array.isArray(enemies) || enemies.length === 0) return enemies;
+  const elitePrefix = GAME_DATA.encounters?.elite?.prefix || '';
+  const suffixRe = /\s+[A-Z]$/;
+
+  // 先標準化每隻敵人的基底顯示名（去除 A/B/C 尾碼與舊精英前綴，精英僅以顏色區分）
+  const normalizedBases = enemies.map((e) => {
+    let raw = String(e.baseName || e.name || '魔物').replace(suffixRe, '').trim();
+    if (elitePrefix && raw.startsWith(elitePrefix)) raw = raw.slice(elitePrefix.length).trim();
+    return raw;
+  });
+
+  const totals = {};
+  normalizedBases.forEach((base) => {
+    totals[base] = (totals[base] || 0) + 1;
+  });
+
+  const seen = {};
+  enemies.forEach((e, idx) => {
+    const fullBase = normalizedBases[idx];
+    seen[fullBase] = (seen[fullBase] || 0) + 1;
+    const suffix = totals[fullBase] > 1
+      ? ROLLCALL_LETTERS[(seen[fullBase] - 1) % ROLLCALL_LETTERS.length]
+      : '';
+    e.baseName = fullBase;
+    e.letterSuffix = suffix;
+    e.name = suffix ? `${fullBase} ${suffix}` : fullBase;
+    e.rollCallText = `「${e.name} 出現！」`;
+  });
+  return enemies;
+}
+
+export function clearBattleRollCall() {
+  if (Array.isArray(rt.battleRollCallTimers)) {
+    rt.battleRollCallTimers.forEach((tid) => clearTimeout(tid));
+    rt.battleRollCallTimers = [];
+  }
+  if (typeof document !== 'undefined') {
+    const box = document.getElementById('battle-rollcall');
+    if (box) {
+      box.classList.remove('open');
+      box.innerHTML = '';
+    }
+  }
+}
+
+function _startBattleRollCall(enemies = [], intervalMs = 250) {
+  clearBattleRollCall();
+  if (typeof document === 'undefined') return;
+  const box = document.getElementById('battle-rollcall');
+  if (!box) return;
+  const list = enemies.filter((e) => e && e.hp > 0);
+  if (list.length === 0) return;
+
+  box.classList.add('open');
+  list.forEach((e, idx) => {
+    const tid = setTimeout(() => {
+      if (!rt.battleEntrance || !rt.battleEntrance.active) return;
+      const line = document.createElement('div');
+      line.className = `battle-rollcall-line${e.isBoss ? ' is-boss' : (e.isElite ? ' is-elite' : '')}`;
+      line.dataset.enemyId = e.id || '';
+      const dot = e.isBoss ? '🔥' : '▸';
+      const text = e.rollCallText || `「${e.name} 出現！」`;
+      line.innerHTML = `<span class="battle-rollcall-dot">${dot}</span><span>${text}</span>`;
+      box.appendChild(line);
+    }, idx * intervalMs);
+    rt.battleRollCallTimers.push(tid);
+  });
+}
+
+let _settlementListenersBound = false;
+function _clearOverworldMovementInputs() {
+  owKeys.up = false;
+  owKeys.down = false;
+  owKeys.left = false;
+  owKeys.right = false;
+  if (typeof resetOverworldJoystick === 'function') resetOverworldJoystick();
+}
+function _onSettlementDismissKey(ev) {
+  if (!rt.battleSettlement || !rt.battleSettlement.active) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  ev.stopImmediatePropagation();
+  if (rt.battleSettlement.fading) return;
+  if (performance.now() - rt.battleSettlement.openedAt < 180) return;
+  dismissBattleSettlement();
+}
+function _onSettlementDismissPointer(ev) {
+  if (!rt.battleSettlement || !rt.battleSettlement.active) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  ev.stopImmediatePropagation();
+  if (rt.battleSettlement.fading) return;
+  const isCloseBtn = Boolean(ev.target && typeof ev.target.closest === 'function' && ev.target.closest('#btn-settlement-close'));
+  if (!isCloseBtn && performance.now() - rt.battleSettlement.openedAt < 180) return;
+  dismissBattleSettlement();
+}
+function _bindSettlementDismissListeners() {
+  if (_settlementListenersBound || typeof window === 'undefined') return;
+  _settlementListenersBound = true;
+  window.addEventListener('keydown', _onSettlementDismissKey, true);
+  window.addEventListener('pointerdown', _onSettlementDismissPointer, true);
+}
+function _unbindSettlementDismissListeners() {
+  if (!_settlementListenersBound || typeof window === 'undefined') return;
+  _settlementListenersBound = false;
+  window.removeEventListener('keydown', _onSettlementDismissKey, true);
+  window.removeEventListener('pointerdown', _onSettlementDismissPointer, true);
+}
+
+// 戰鬥打磨 1/6：勝利結算彈窗（5 秒自動淡出返地圖，期間點擊/按鍵即時關閉，淡出中不誤觸地圖移動）
+export function showBattleSettlement(summary = {}) {
+  const {
+    totalGold = 0,
+    totalExp = 0,
+    levelUpNames = [],
+    drops = [],
+    durationMs = 5000,
+    onClosed = null
+  } = summary;
+
+  // 若已有殘留狀態先清理計時器
+  if (rt.battleSettlement) {
+    if (rt.battleSettlement.autoTimer) clearTimeout(rt.battleSettlement.autoTimer);
+    if (rt.battleSettlement.fadeTimer) clearTimeout(rt.battleSettlement.fadeTimer);
+  }
+  _clearOverworldMovementInputs();
+  rt.isExecuting = true;
+
+  const modal = typeof document !== 'undefined' ? document.getElementById('battle-settlement-modal') : null;
+  if (modal) {
+    const expEl = document.getElementById('settlement-exp');
+    const goldEl = document.getElementById('settlement-gold');
+    const dropsEl = document.getElementById('settlement-drops');
+    const lvEl = document.getElementById('settlement-levelup');
+    const hintEl = document.getElementById('settlement-hint');
+    const fillEl = document.getElementById('settlement-progress-fill');
+
+    if (expEl) expEl.textContent = `+${totalExp} EXP`;
+    if (goldEl) goldEl.textContent = `+$${totalGold}`;
+    if (dropsEl) {
+      dropsEl.textContent = Array.isArray(drops) && drops.length > 0
+        ? drops.join('、')
+        : '無額外掉落';
+    }
+    if (lvEl) {
+      if (Array.isArray(levelUpNames) && levelUpNames.length > 0) {
+        lvEl.style.display = 'block';
+        lvEl.textContent = `⬆️ 等級提升：${levelUpNames.join('、')}！`;
+      } else {
+        lvEl.style.display = 'none';
+        lvEl.textContent = '';
+      }
+    }
+    if (hintEl) {
+      const secs = Math.max(1, Math.round(durationMs / 1000));
+      hintEl.textContent = `${secs} 秒後自動淡出 · 點擊畫面或按任意鍵立即關閉`;
+    }
+    modal.classList.remove('fading');
+    modal.classList.add('open');
+
+    if (fillEl) {
+      fillEl.style.transition = 'none';
+      fillEl.style.transform = 'scaleX(1)';
+      // 強制 reflow 後啟動 5 秒倒數進度條動畫
+      void fillEl.offsetWidth;
+      fillEl.style.transition = `transform ${durationMs}ms linear`;
+      fillEl.style.transform = 'scaleX(0)';
+    }
+  }
+
+  const autoTimer = setTimeout(() => {
+    dismissBattleSettlement();
+  }, durationMs);
+
+  rt.battleSettlement = {
+    active: true,
+    fading: false,
+    openedAt: performance.now(),
+    durationMs,
+    onClosed: typeof onClosed === 'function' ? onClosed : null,
+    autoTimer,
+    fadeTimer: null
+  };
+  _bindSettlementDismissListeners();
+  return { ok: true, totalGold, totalExp, levelUpNames, drops, durationMs };
+}
+
+export function dismissBattleSettlement(options = {}) {
+  const st = rt.battleSettlement;
+  if (!st || !st.active) return false;
+  const immediate = Boolean(options.immediate);
+  const onClosed = st.onClosed;
+
+  if (st.fading && !immediate) return false;
+  if (st.autoTimer) {
+    clearTimeout(st.autoTimer);
+    st.autoTimer = null;
+  }
+  if (st.fadeTimer) {
+    clearTimeout(st.fadeTimer);
+    st.fadeTimer = null;
+  }
+
+  st.fading = true;
+  _clearOverworldMovementInputs();
+  // 淡出期間鎖定大世界輸入，避免誤觸移動或互動
+  rt.owInputLockUntil = performance.now() + 700;
+
+  const modal = typeof document !== 'undefined' ? document.getElementById('battle-settlement-modal') : null;
+  const finalize = () => {
+    if (modal) {
+      modal.classList.remove('open');
+      modal.classList.remove('fading');
+    }
+    _unbindSettlementDismissListeners();
+    rt.battleSettlement = null;
+    rt.isExecuting = false;
+    _clearOverworldMovementInputs();
+    rt.owInputLockUntil = performance.now() + 280;
+    if (typeof onClosed === 'function') {
+      onClosed();
+    }
+  };
+
+  if (immediate || !modal) {
+    finalize();
+  } else {
+    modal.classList.add('fading');
+    st.fadeTimer = setTimeout(finalize, 340);
+  }
+  return true;
 }
 
 let _entranceSkipBound = false;
@@ -228,51 +462,108 @@ function _unbindEntranceSkipListeners() {
   window.removeEventListener('pointerdown', _onEntranceSkipPointer, true);
 }
 
+export function getBattleEntranceState() {
+  const ent = rt.battleEntrance;
+  if (!ent || !ent.active) {
+    return { active: false, camPhase: 'idle', progress: 0, isBoss: false, useIntroCam: false };
+  }
+  const elapsed = Math.max(0, performance.now() - ent.startTime);
+  return {
+    active: true,
+    camPhase: ent.camPhase || 'center',
+    progress: Number(Math.min(1, elapsed / Math.max(1, ent.durationMs)).toFixed(3)),
+    isBoss: Boolean(ent.isBoss),
+    useIntroCam: Boolean(ent.useIntroCam),
+    durationMs: ent.durationMs
+  };
+}
+
 export function startBattleEntrance(isBoss = false, bossName = '') {
   const cfg = GAME_RULES.battleEntrance || {};
-  const durationMs = isBoss ? Number(cfg.bossDurationMs || 2100) : Number(cfg.normalDurationMs || 1450);
+  const trCfg = GAME_RULES.battleTransition || {};
+  const phaseCfg = trCfg.entranceCameraPhases || {};
+  // Boss 版與普通版採用相同節奏唔加長，總時長控制在約 2–3 秒內（含漩渦 0.74s + 黑屏 0.14s + 入場 1.85s ≈ 2.73s）
+  const baseDurationMs = isBoss ? Number(cfg.bossDurationMs || 1750) : Number(cfg.normalDurationMs || 1750);
+  const aliveEnemies = rt.enemyState.filter((e) => e && e.hp > 0);
+  const rollCallIntervalMs = aliveEnemies.length >= 5 ? 190 : 240;
+  const durationMs = Math.max(baseDurationMs, Math.max(0, aliveEnemies.length - 1) * rollCallIntervalMs + 580);
   const pOffX = Number(cfg.partyOffsetX ?? 5.4);
   const pOffZ = Number(cfg.partyOffsetZ ?? 1.35);
   const eOffX = Number(cfg.enemyOffsetX ?? -5.4);
   const eOffZ = Number(cfg.enemyOffsetZ ?? 0.45);
-  const staggerMs = Number(cfg.staggerMs ?? 85);
+  const staggerMs = Number(cfg.staggerMs ?? 75);
   const walkBobAmp = Number(cfg.walkBobAmp ?? 0.14);
 
   const actors = [];
   let pIdx = 0;
+  let pSumX = 0, pSumZ = 0, pCount = 0;
   rt.partyState.forEach((p) => {
     const isInParty = p.inParty !== false;
     if (p.mesh && isInParty && p.hp > 0) {
       const startPos = p.basePos.clone().add(new THREE.Vector3(pOffX, 0, pOffZ));
       p.mesh.position.copy(startPos);
       actors.push({ unit: p, startPos, endPos: p.basePos.clone(), delay: pIdx * staggerMs });
+      pSumX += p.basePos.x; pSumZ += p.basePos.z; pCount++;
       pIdx++;
     }
     if (p.pet && p.pet.mesh && isInParty && p.hasPet && p.pet.hp > 0) {
       const startPos = p.pet.basePos.clone().add(new THREE.Vector3(pOffX, 0, pOffZ));
       p.pet.mesh.position.copy(startPos);
       actors.push({ unit: p.pet, startPos, endPos: p.pet.basePos.clone(), delay: pIdx * staggerMs });
+      pSumX += p.pet.basePos.x; pSumZ += p.pet.basePos.z; pCount++;
       pIdx++;
     }
   });
 
+  let eSumX = 0, eSumZ = 0, eCount = 0, bossRenderScale = 3.4;
   rt.enemyState.forEach((e, eIdx) => {
     if (e.mesh && e.hp > 0) {
       const startPos = e.basePos.clone().add(new THREE.Vector3(eOffX, 0, eOffZ));
       e.mesh.position.copy(startPos);
       actors.push({ unit: e, startPos, endPos: e.basePos.clone(), delay: eIdx * staggerMs });
+      eSumX += e.basePos.x; eSumZ += e.basePos.z; eCount++;
+      if (e.isBoss && e.renderScale) bossRenderScale = e.renderScale;
     }
   });
 
-  const savedCamPos = rt.desiredCamPos.clone();
-  if (isBoss) {
-    rt.desiredCamPos.set(
-      savedCamPos.x,
-      savedCamPos.y + Number(cfg.bossCamPushY ?? -0.35),
-      savedCamPos.z + Number(cfg.bossCamPushZ ?? -1.45)
-    );
-    rt.camShakeTime = 0.28;
-    rt.camShakeIntensity = 0.08;
+  const partyCenter = pCount > 0 ? { x: pSumX / pCount, y: 1.0, z: pSumZ / pCount } : { x: 3.6, y: 1.0, z: -0.75 };
+  const enemyCenter = eCount > 0 ? { x: eSumX / eCount, y: 1.05, z: eSumZ / eCount } : { x: -3.2, y: 1.05, z: -0.4 };
+
+  const reducedMotion = Boolean(gameState.settings && gameState.settings.reducedMotion);
+  const battleCamOn = !gameState.settings || gameState.settings.battleCameraEnabled !== false;
+  const useIntroCam = !reducedMotion && battleCamOn;
+  const initialPhase = useIntroCam ? 'party' : 'center';
+
+  const savedCamPos = getBattleBaseCamPos();
+  const entObj = {
+    active: true,
+    isBoss,
+    isCrowd: aliveEnemies.length >= 5,
+    bossRenderScale,
+    partyCenter,
+    enemyCenter,
+    useIntroCam,
+    camPhase: initialPhase,
+    partyEndRatio: Number(phaseCfg.partyEndRatio ?? 0.35),
+    enemyEndRatio: Number(phaseCfg.enemyEndRatio ?? 0.72),
+    startTime: performance.now(),
+    durationMs,
+    walkBobAmp,
+    savedCamPos,
+    actors
+  };
+  rt.battleEntrance = entObj;
+
+  // 在黑屏淡出前直接將鏡頭對齊初始入場視角（正常模式：我方特寫；減少動態：固定中央）
+  const initPose = computeBattleEntranceCameraPose(initialPhase, entObj);
+  rt.desiredCamPos.copy(initPose.pos);
+  rt.desiredCamLook.copy(initPose.look);
+  if (rt.camera) rt.camera.position.copy(initPose.pos);
+  if (rt.currentCamLook) rt.currentCamLook.copy(initPose.look);
+
+  if (isBoss && !reducedMotion && (!gameState.settings || gameState.settings.vfxEnabled !== false)) {
+    rt.camShakeTime = 0.22;
+    rt.camShakeIntensity = 0.06;
   }
 
   rt.isExecuting = true;
@@ -294,16 +585,7 @@ export function startBattleEntrance(isBoss = false, bossName = '') {
     }
   }
 
-  rt.battleEntrance = {
-    active: true,
-    isBoss,
-    startTime: performance.now(),
-    durationMs,
-    walkBobAmp,
-    savedCamPos,
-    actors
-  };
-
+  _startBattleRollCall(aliveEnemies, rollCallIntervalMs);
   _bindEntranceSkipListeners();
 }
 
@@ -312,7 +594,8 @@ export function updateBattleEntrance(nowMs = performance.now()) {
   if (!ent || !ent.active) return;
 
   const elapsed = Math.max(0, nowMs - ent.startTime);
-  const moveSpan = Math.max(320, ent.durationMs - 260);
+  const progress = Math.min(1, elapsed / Math.max(1, ent.durationMs));
+  const moveSpan = Math.max(320, ent.durationMs - 240);
 
   ent.actors.forEach(({ unit, startPos, endPos, delay }) => {
     if (!unit.mesh) return;
@@ -331,10 +614,13 @@ export function updateBattleEntrance(nowMs = performance.now()) {
     }
   });
 
-  // Boss 戰鏡頭在後半段平滑退回標準戰鬥視角
-  if (ent.isBoss && elapsed > ent.durationMs * 0.55) {
-    rt.desiredCamPos.lerp(ent.savedCamPos, 0.14);
-  }
+  // 戰鬥打磨 6b：非線性誇張三段入場 Pan（我方大特寫微 Zoom-out → 高速橫掃敵方 → 拉遠緩停回中央）
+  const pose = ent.useIntroCam
+    ? computeBattleEntranceCameraPose(progress, ent)
+    : computeBattleEntranceCameraPose('center', ent);
+  ent.camPhase = pose.phase;
+  rt.desiredCamPos.copy(pose.pos);
+  rt.desiredCamLook.copy(pose.look);
 
   if (elapsed >= ent.durationMs) {
     finishBattleEntrance(false);
@@ -344,6 +630,7 @@ export function updateBattleEntrance(nowMs = performance.now()) {
 export function finishBattleEntrance(immediate = false) {
   const ent = rt.battleEntrance;
   _unbindEntranceSkipListeners();
+  clearBattleRollCall();
 
   // 確保敵我全體與寵物精準歸位至陣位 basePos 並回復待機動畫
   rt.partyState.forEach((p) => {
@@ -357,8 +644,12 @@ export function finishBattleEntrance(immediate = false) {
     if (e.animator) e.animator.playState('idle');
   });
 
-  if (ent && ent.savedCamPos) {
-    rt.desiredCamPos.copy(ent.savedCamPos);
+  const basePos = getBattleBaseCamPos();
+  rt.desiredCamPos.copy(basePos);
+  rt.desiredCamLook.copy(TARGET_CAM_LOOK);
+  if (immediate) {
+    if (rt.camera) rt.camera.position.copy(basePos);
+    if (rt.currentCamLook) rt.currentCamLook.copy(TARGET_CAM_LOOK);
   }
   rt.battleEntrance = null;
 
@@ -384,6 +675,10 @@ export function skipBattleEntrance() {
 
 export function prepareCommandPhase() {
   rt.isExecuting = false;
+  rt.activeActingUnitId = null;
+  rt.activeActingRowIdx = -1;
+  rt.previewTargetId = null;
+  rt.battleCamActionOverride = false;
   if (typeof document !== 'undefined' && document.body) document.body.classList.remove('battle-executing');
   flushPendingQualityDowngrade();
   document.getElementById('start-turn-btn').disabled = false;
@@ -409,12 +704,16 @@ export function prepareCommandPhase() {
         p.pet.plannedAction = { actor: p.pet, owner: p, isPet: true };
         CommandDispatcher.submit(p.id, p.plannedActions[0], { skill: defaultSkill, targetId: rt.currentTargetId }, 'local');
         CommandDispatcher.submit(p.id, p.pet.plannedAction, { skill: p.pet.skills[1], targetId: rt.currentTargetId }, 'local');
+        p.plannedActions[0].userConfirmed = false;
+        p.pet.plannedAction.userConfirmed = false;
         rt.selectableQueue.push({ rowIdx: idx, unit: p, actionRef: p.plannedActions[0], title: `👑 ${p.name} [主控]` });
         rt.selectableQueue.push({ rowIdx: idx, unit: p.pet, actionRef: p.pet.plannedAction, title: `🐾 ${p.pet.name} [主控寵物]` });
       } else {
         p.plannedActions = [{ actor: p, isPet: false }, { actor: p, isPet: false }];
         CommandDispatcher.submit(p.id, p.plannedActions[0], { skill: defaultSkill, targetId: rt.currentTargetId }, 'local');
         CommandDispatcher.submit(p.id, p.plannedActions[1], { skill: p.skills[1], targetId: rt.currentTargetId }, 'local');
+        p.plannedActions[0].userConfirmed = false;
+        p.plannedActions[1].userConfirmed = false;
         rt.selectableQueue.push({ rowIdx: idx, unit: p, actionRef: p.plannedActions[0], title: `👑 ${p.name} [第 1 動]` });
         rt.selectableQueue.push({ rowIdx: idx, unit: p, actionRef: p.plannedActions[1], title: `👑 ${p.name} [第 2 動・收寵]` });
       }
@@ -427,6 +726,7 @@ export function prepareCommandPhase() {
   rt.currentSelectIdx = 0;
   hooks.renderPartyPanel();
   hooks.renderCommandDrawer();
+  if (typeof hooks.syncBattleDescBar === 'function') hooks.syncBattleDescBar();
   hooks.renderTurnOrderTrack();
 }
 
@@ -439,8 +739,11 @@ export async function executeTurn() {
   if (typeof hooks.closeMobilePartyCard === 'function') hooks.closeMobilePartyCard();
   if (typeof hooks.closeCommandPopovers === 'function') hooks.closeCommandPopovers();
   if (typeof document !== 'undefined' && document.body) document.body.classList.add('battle-executing');
+  if (typeof hooks.syncBattleDescBar === 'function') hooks.syncBattleDescBar();
   soundFX.play('ui');
   rt.isExecuting = true;
+  rt.previewTargetId = null;
+  rt.battleCamActionOverride = false;
   gameState.stats.totalTurns += 1;
   document.getElementById('start-turn-btn').disabled = true;
   document.getElementById('command-drawer').style.display = 'none';
@@ -457,10 +760,20 @@ export async function executeTurn() {
     }
   });
 
+  rt.activeActingUnitId = null;
+  rt.activeActingRowIdx = -1;
+  hooks.renderPartyPanel();
+
   for (const act of actionQueue) {
     if (act.actor.hp <= 0) continue;
     if (rt.enemyState.every(e => e.hp <= 0)) break;
 
+    const actingRowIdx = act.isEnemy
+      ? -1
+      : rt.partyState.findIndex(p => p && (p.id === act.actor.id || (p.pet && p.pet.id === act.actor.id)));
+    rt.activeActingUnitId = act.actor.id;
+    rt.activeActingRowIdx = actingRowIdx;
+    hooks.renderPartyPanel();
     hooks.renderTurnOrderTrack(act.actor.id);
     if (act.isEnemy) {
       await runEnemyAction(act.actor);
@@ -470,6 +783,10 @@ export async function executeTurn() {
     hooks.renderPartyPanel();
     await sleep(280);
   }
+
+  rt.activeActingUnitId = null;
+  rt.activeActingRowIdx = -1;
+  hooks.renderPartyPanel();
 
   // 回合結束：破防復原、BP 恢復 (單人二動回 2 BP，帶寵回 1 BP)
   const rCombat = GAME_RULES.combat;
@@ -577,10 +894,18 @@ export async function executeTurn() {
     const levelUpNames = grantBattleExpToParty(totalExp);
     hooks.renderPartyPanel();
 
+    const capturedDrops = rt.enemyState
+      .filter(e => e.captured)
+      .map(e => `🃏 已封印：${e.baseName || e.name}`);
+    const itemDrops = rt.enemyState
+      .flatMap(e => Array.isArray(e.dropItems) ? e.dropItems : [])
+      .filter(Boolean);
+    const drops = [...capturedDrops, ...itemDrops];
+
     soundFX.play(levelUpNames.length > 0 ? 'camp_rest' : 'heal');
     const lvText = levelUpNames.length > 0 ? ` ｜ ⬆️ 升級：${levelUpNames.join('、')}！` : '';
     hooks.showBanner(`🎉 戰鬥勝利！獲得 💰 $${totalGold}、⭐ ${totalExp} EXP${lvText}`);
-    setTimeout(() => returnToOverworld(true, false), 1900);
+    returnToOverworld(true, false, { totalGold, totalExp, levelUpNames, drops, durationMs: 5000 });
     return;
   }
 
@@ -725,8 +1050,11 @@ export async function runSealCardAction(act) {
   if (actor.animator) actor.animator.playState('attack');
   hooks.showBanner(`🃏 ${actor.name} 投出【精靈盟約封印卡】！（捕獲成功率 ${rate}%）`);
 
-  rt.desiredCamPos.set(target.basePos.x + 2.5, 4.0, target.basePos.z + 8.0);
-  rt.desiredCamLook.copy(target.basePos).add(new THREE.Vector3(0, 0.9, 0));
+  if (!gameState.settings || gameState.settings.battleCameraEnabled !== false) {
+    rt.battleCamActionOverride = true;
+    rt.desiredCamPos.set(target.basePos.x + 2.5, 4.0, target.basePos.z + 8.0);
+    rt.desiredCamLook.copy(target.basePos).add(new THREE.Vector3(0, 0.9, 0));
+  }
 
   if (rt.sealGroundRing) {
     rt.sealGroundRing.position.set(target.basePos.x, 0.05, target.basePos.z);
@@ -764,8 +1092,6 @@ export async function runSealCardAction(act) {
     const isEliteTarget = Boolean(target.isElite);
     if (isEliteTarget) {
       newPet.isElite = true;
-      const prefix = GAME_DATA.encounters?.elite?.prefix || '精英・';
-      if (!newPet.name.startsWith(prefix)) newPet.name = `${prefix}${newPet.name}`;
     }
     const eliteVarRange = isEliteTarget
       ? (GAME_DATA.encounters?.elite?.petVarianceRange || { min: 1, max: 2 })
@@ -793,6 +1119,7 @@ export async function runSealCardAction(act) {
   await moveUnitToStagePos(actor, origPos, 190);
   if (actor.animator) actor.animator.playState('idle');
   actor.mesh.position.copy(origPos);
+  rt.battleCamActionOverride = false;
   rt.desiredCamPos.copy(getBattleBaseCamPos());
   rt.desiredCamLook.copy(TARGET_CAM_LOOK);
 }
@@ -1132,8 +1459,11 @@ export async function runPlayerOrPetAction(act) {
           const wasCharging = target.charging === true;
           if (wasCharging) target.charging = false;
 
-          rt.desiredCamPos.set(target.basePos.x + 2.6, 4.1, target.basePos.z + 8.6);
-          rt.desiredCamLook.copy(target.basePos).add(new THREE.Vector3(0, 0.9, 0));
+          if (!gameState.settings || gameState.settings.battleCameraEnabled !== false) {
+            rt.battleCamActionOverride = true;
+            rt.desiredCamPos.set(target.basePos.x + 2.6, 4.1, target.basePos.z + 8.6);
+            rt.desiredCamLook.copy(target.basePos).add(new THREE.Vector3(0, 0.9, 0));
+          }
           rt.vfxEngine.spawn('break_shatter', target.mesh.position, { yOffset: (target.renderScale || target.scale || 1.65) * 0.55 });
 
           if (wasCharging) {
@@ -1149,6 +1479,7 @@ export async function runPlayerOrPetAction(act) {
             hooks.showBanner(`💥 BREAK 破防！${target.name} 陷入暈眩，承受傷害翻倍！`);
             await sleep(420);
           }
+          rt.battleCamActionOverride = false;
           rt.desiredCamPos.copy(getBattleBaseCamPos());
           rt.desiredCamLook.copy(TARGET_CAM_LOOK);
         }

@@ -26,6 +26,7 @@ import {
   isGatherPointCollected
 } from './interiorManager.js';
 import { generateRandomEncounter } from '../battle/encounterGen.js';
+import { runBattleEncounterTransition } from '../battle/transition.js';
 
 export function getActiveZoneMap() {
   return GAME_DATA.world.zones[gameState.zone]?.map || OVERWORLD_MAP;
@@ -1002,6 +1003,7 @@ export function bindOverworldControls() {
 
   window.addEventListener('keydown', (e) => {
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
+    if ((rt.battleSettlement && rt.battleSettlement.active) || performance.now() < (rt.owInputLockUntil || 0)) return;
     if (e.code === 'Escape') {
       if (gameState.ui && gameState.ui.cmdPopoverStage > 0 && typeof hooks.closeCommandPopovers === 'function') {
         if (gameState.ui.cmdPopoverStage === 2 && typeof hooks.backToCommandStage1 === 'function') {
@@ -1052,7 +1054,7 @@ export function bindOverworldControls() {
         return;
       }
     }
-    mapKey(e.code, true);
+    if (gameState.mode === 'OVERWORLD') mapKey(e.code, true);
     if (e.code === 'KeyE' && gameState.mode === 'OVERWORLD') {
       if (hooks.isVictoryModalOpen() || hooks.isFieldBagModalOpen() || hooks.isPlayerModalOpen() || hooks.isPetModalOpen() || hooks.isPartyModalOpen() || (typeof hooks.isSettingsModalOpen === 'function' && hooks.isSettingsModalOpen())) return;
       if (typeof hooks.isNpcDialogOpen === 'function' && hooks.isNpcDialogOpen()) hooks.closeNpcDialog();
@@ -1171,7 +1173,7 @@ export function updateOverworld(dt, rawDt, t) {
 
   // 玩家移動輸入 (隱藏式 WASD／方向鍵 ＋ 360° 虛擬搖桿；彈窗開啟或轉場中暫停並復位)
   let moveX = 0, moveZ = 0;
-  const canMove = !rt.isTransitioning && !hooks.isCampfireModalOpen() && !hooks.isFieldBagModalOpen() && !hooks.isVictoryModalOpen() && !hooks.isPlayerModalOpen() && !hooks.isPetModalOpen() && !hooks.isPartyModalOpen() && !(typeof hooks.isSettingsModalOpen === 'function' && hooks.isSettingsModalOpen()) && !(typeof hooks.isNpcDialogOpen === 'function' && hooks.isNpcDialogOpen());
+  const canMove = !rt.isTransitioning && !(rt.battleSettlement && rt.battleSettlement.active) && performance.now() >= (rt.owInputLockUntil || 0) && !hooks.isCampfireModalOpen() && !hooks.isFieldBagModalOpen() && !hooks.isVictoryModalOpen() && !hooks.isPlayerModalOpen() && !hooks.isPetModalOpen() && !hooks.isPartyModalOpen() && !(typeof hooks.isSettingsModalOpen === 'function' && hooks.isSettingsModalOpen()) && !(typeof hooks.isNpcDialogOpen === 'function' && hooks.isNpcDialogOpen());
   if (!canMove) {
     if (owJoystick.active) resetOverworldJoystick();
   } else {
@@ -1706,10 +1708,9 @@ export function quickChallengeBoss() {
   triggerEncounter(bossEn);
 }
 
-// Sprint 2: 碰怪旋轉推鏡轉場 -> 無縫切換至戰鬥群組
+// 戰鬥打磨 6/6：碰怪黃金之太陽式漩渦過場 -> 黑屏 -> 三段鏡頭入場（減少動態則黑屏直入）
 export async function triggerEncounter(owEnemy) {
   if (rt.isTransitioning) return;
-  rt.isTransitioning = true;
   owKeys.up = owKeys.down = owKeys.left = owKeys.right = false;
   resetOverworldJoystick();
   hooks.closeFieldBagModal(true);
@@ -1717,59 +1718,63 @@ export async function triggerEncounter(owEnemy) {
   soundFX.play('encounter');
   hooks.showBanner(`⚔️ 遭遇【${owEnemy.name}】！正在切入 HD-2D 戰鬥舞台！`);
 
-  // 鏡頭快速俯衝推近目標 ＋ 強震動 ＋ 閃光轉場
-  rt.desiredCamPos.set(owEnemy.pos.x + 1.4, 3.6, owEnemy.pos.z + 5.2);
-  rt.desiredCamLook.copy(owEnemy.pos).add(new THREE.Vector3(0, 0.9, 0));
-  triggerCameraShake(0.28, 0.45);
-
-  const flash = document.getElementById('encounter-flash');
-  await new Promise(r => setTimeout(r, 240));
-  flash.classList.add('active');
-  await new Promise(r => setTimeout(r, 260));
-
-  // 無縫切換 Scene Group，保留角色 HP/MP 與寵物狀態進入戰鬥
-  gameState.mode = 'BATTLE';
-  gameState.activeOverworldEnemyId = owEnemy.id;
-  let encounterInput = owEnemy.formationKey;
-  if (owEnemy.isSpawned) {
-    const payload = generateRandomEncounter({
-      poolKey: owEnemy.poolKey || 'stress_300',
-      isEliteEncounter: Boolean(owEnemy.isElite),
-      leadSpriteId: owEnemy.spriteId
-    });
-    encounterInput = payload;
-    gameState.activeFormationKey = payload.formationKey;
-  } else {
-    gameState.activeFormationKey = owEnemy.formationKey;
+  const reducedMotion = Boolean(gameState.settings && gameState.settings.reducedMotion);
+  if (!reducedMotion && owEnemy && owEnemy.pos) {
+    rt.desiredCamPos.set(owEnemy.pos.x + 1.4, 3.6, owEnemy.pos.z + 5.2);
+    rt.desiredCamLook.copy(owEnemy.pos).add(new THREE.Vector3(0, 0.9, 0));
+    triggerCameraShake(0.22, 0.35);
   }
-  document.body.classList.remove('mode-overworld');
-  document.body.classList.add('mode-battle');
-  rt.overworldGroup.visible = false;
-  rt.battleGroup.visible = true;
 
-  // 重置戰鬥光源與鏡頭位置
-  rt.dirLight.position.set(-8.5, 12.5, 8.5);
-  rt.dirLight.target.position.set(0, 0, 0);
-  rt.camera.position.copy(getBattleBaseCamPos());
-  rt.desiredCamPos.copy(getBattleBaseCamPos());
-  rt.desiredCamLook.copy(TARGET_CAM_LOOK);
-  applyZoneLighting();
+  const isBoss = Boolean(owEnemy && (owEnemy.isBoss || String(owEnemy.formationKey || '').includes('boss')));
+  await runBattleEncounterTransition({
+    isBoss,
+    onSwitchToBattle: ({ skipped }) => {
+      gameState.mode = 'BATTLE';
+      gameState.activeOverworldEnemyId = owEnemy.id;
+      let encounterInput = owEnemy.formationKey;
+      if (owEnemy.isSpawned) {
+        const payload = generateRandomEncounter({
+          poolKey: owEnemy.poolKey || 'stress_300',
+          isEliteEncounter: Boolean(owEnemy.isElite),
+          leadSpriteId: owEnemy.spriteId
+        });
+        encounterInput = payload;
+        gameState.activeFormationKey = payload.formationKey;
+      } else {
+        gameState.activeFormationKey = owEnemy.formationKey;
+      }
+      document.body.classList.remove('mode-overworld');
+      document.body.classList.add('mode-battle');
+      rt.overworldGroup.visible = false;
+      rt.battleGroup.visible = true;
 
-  hooks.startBattleEncounter(encounterInput, true);
+      rt.dirLight.position.set(-8.5, 12.5, 8.5);
+      rt.dirLight.target.position.set(0, 0, 0);
+      rt.camera.position.copy(getBattleBaseCamPos());
+      rt.desiredCamPos.copy(getBattleBaseCamPos());
+      rt.desiredCamLook.copy(TARGET_CAM_LOOK);
+      applyZoneLighting();
 
-  await new Promise(r => setTimeout(r, 120));
-  flash.classList.remove('active');
-  rt.isTransitioning = false;
+      hooks.startBattleEncounter(encounterInput, true, { skipEntrance: Boolean(skipped) });
+    }
+  });
 }
 
 // Sprint 2: 戰勝或撤退無縫返回 15x15 地圖原座標 (完整保留血魔與已捕獲寵物)
-export async function returnToOverworld(victory = false, defeatedParty = false) {
+export async function returnToOverworld(victory = false, defeatedParty = false, settlementSummary = null) {
   if (rt.isTransitioning) return;
   rt.isTransitioning = true;
   rt.isExecuting = false;
+  owKeys.up = owKeys.down = owKeys.left = owKeys.right = false;
+  resetOverworldJoystick();
+  const useBlackout = Boolean(victory && settlementSummary);
   const flash = document.getElementById('encounter-flash');
+  if (useBlackout) {
+    rt.owInputLockUntil = performance.now() + 900;
+    flash.classList.add('victory-blackout');
+  }
   flash.classList.add('active');
-  await new Promise(r => setTimeout(r, 220));
+  await new Promise(r => setTimeout(r, useBlackout ? 250 : 220));
 
   // 將玩家出戰寵物目前血魔、等級經驗與忠誠度統一同步回寵物背包
   syncActivePetToBag();
@@ -1846,8 +1851,21 @@ export async function returnToOverworld(victory = false, defeatedParty = false) 
   hooks.renderPartyPanel();
   flushPendingQualityDowngrade();
   renderBossProgressHUD();
-  await new Promise(r => setTimeout(r, 120));
+  // 返回大地圖時立即對齊主角探索鏡頭，避免淡入瞬間鏡頭殘留戰鬥視角
+  if (useBlackout) {
+    const lp = rt.owPartyMembers[0]?.mesh?.position;
+    if (lp) {
+      rt.desiredCamPos.set(lp.x, 8.8, lp.z + 12.6);
+      rt.desiredCamLook.set(lp.x, 0.55, lp.z - 0.35);
+      rt.camera.position.copy(rt.desiredCamPos);
+      rt.camera.lookAt(rt.desiredCamLook);
+    }
+  }
   flash.classList.remove('active');
+  await new Promise(r => setTimeout(r, useBlackout ? 250 : 120));
+  if (useBlackout) flash.classList.remove('victory-blackout');
+  owKeys.up = owKeys.down = owKeys.left = owKeys.right = false;
+  resetOverworldJoystick();
   rt.isTransitioning = false;
 
   const activeChunkDef = isChunkMapActive() ? getActiveChunkMapDef() : null;
@@ -1856,7 +1874,12 @@ export async function returnToOverworld(victory = false, defeatedParty = false) 
   if (victory) {
     const zoneLabel = activeChunkDef ? activeChunkDef.name : (gameState.zone === 'dungeon' ? '幽暗地下遺跡' : '荒漠營地');
     hooks.showBanner(`🎉 戰勝返回【${zoneLabel}】！金幣 $${gameState.gold} · 寵物背包 ${gameState.capturedPets.length} 隻！`);
-    if (!activeChunkDef) hooks.checkAndTriggerVictoryCelebration();
+    if (settlementSummary && typeof hooks.showBattleSettlement === 'function') {
+      const deferredCelebration = !activeChunkDef ? () => hooks.checkAndTriggerVictoryCelebration() : null;
+      hooks.showBattleSettlement({ ...settlementSummary, onClosed: deferredCelebration });
+    } else if (!activeChunkDef) {
+      hooks.checkAndTriggerVictoryCelebration();
+    }
   } else if (defeatedParty) {
     hooks.showBanner('🔥 小隊已由營火救回並免費恢復全部 HP（如需補魔請進營火營地）！');
   } else {
@@ -1978,7 +2001,6 @@ export async function triggerRandomEncounter(opts = {}) {
     return { ok: true, payload };
   }
 
-  rt.isTransitioning = true;
   owKeys.up = owKeys.down = owKeys.left = owKeys.right = false;
   resetOverworldJoystick();
   hooks.closeCampfireModal();
@@ -1987,32 +2009,28 @@ export async function triggerRandomEncounter(opts = {}) {
   soundFX.play('encounter');
   hooks.showBanner(payload.label);
 
-  const flash = document.getElementById('encounter-flash');
-  if (flash) flash.classList.add('active');
-  await new Promise(r => setTimeout(r, 180));
+  const isBoss = Boolean(payload.enemies && payload.enemies.some(e => e && e.isBoss));
+  await runBattleEncounterTransition({
+    isBoss,
+    onSwitchToBattle: ({ skipped }) => {
+      gameState.mode = 'BATTLE';
+      gameState.activeOverworldEnemyId = opts.overworldEnemyId || null;
+      gameState.activeFormationKey = payload.formationKey;
+      document.body.classList.remove('mode-overworld');
+      document.body.classList.add('mode-battle');
+      rt.overworldGroup.visible = false;
+      rt.battleGroup.visible = true;
 
-  gameState.mode = 'BATTLE';
-  gameState.activeOverworldEnemyId = opts.overworldEnemyId || null;
-  gameState.activeFormationKey = payload.formationKey;
-  document.body.classList.remove('mode-overworld');
-  document.body.classList.add('mode-battle');
-  rt.overworldGroup.visible = false;
-  rt.battleGroup.visible = true;
+      rt.dirLight.position.set(-8.5, 12.5, 8.5);
+      rt.dirLight.target.position.set(0, 0, 0);
+      rt.camera.position.copy(getBattleBaseCamPos());
+      rt.desiredCamPos.copy(getBattleBaseCamPos());
+      rt.desiredCamLook.copy(TARGET_CAM_LOOK);
+      applyZoneLighting();
 
-  rt.dirLight.position.set(-8.5, 12.5, 8.5);
-  rt.dirLight.target.position.set(0, 0, 0);
-  rt.camera.position.copy(getBattleBaseCamPos());
-  rt.desiredCamPos.copy(getBattleBaseCamPos());
-  rt.desiredCamLook.copy(TARGET_CAM_LOOK);
-  applyZoneLighting();
-
-  hooks.startBattleEncounter(payload, true);
-  rt.camera.position.copy(getBattleBaseCamPos());
-  rt.desiredCamPos.copy(getBattleBaseCamPos());
-
-  await new Promise(r => setTimeout(r, 100));
-  if (flash) flash.classList.remove('active');
-  rt.isTransitioning = false;
+      hooks.startBattleEncounter(payload, true, { skipEntrance: Boolean(skipped) });
+    }
+  });
   return { ok: true, payload };
 }
 

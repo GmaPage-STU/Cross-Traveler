@@ -15,6 +15,7 @@ import * as interiorManagerMod from './world/interiorManager.js';
 import * as encounterGenMod from './battle/encounterGen.js';
 import * as aiMod from './battle/ai.js';
 import * as combatMod from './battle/combat.js';
+import * as transitionMod from './battle/transition.js';
 import { runBalanceSim, runRandomEncounterSim } from './battle/sim.js';
 import * as battleUIMod from './ui/battleUI.js';
 import * as menusMod from './ui/menus.js';
@@ -26,6 +27,7 @@ registerHooks({
   ...overworldMod,
   ...aiMod,
   ...combatMod,
+  ...transitionMod,
   ...battleUIMod,
   ...menusMod,
 });
@@ -109,7 +111,10 @@ registerActions({
   enterInteriorMap: (mapId) => overworldMod.enterInteriorMap(mapId),
   exitInteriorMap: () => overworldMod.exitInteriorMap(),
   toggleBattleEntranceEnabled: () => menusMod.toggleBattleEntranceEnabled(),
+  toggleBattleCameraEnabled: () => menusMod.toggleBattleCameraEnabled(),
+  toggleReducedMotionEnabled: () => menusMod.toggleReducedMotionEnabled(),
   skipBattleEntrance: () => combatMod.skipBattleEntrance(),
+  dismissBattleSettlement: () => combatMod.dismissBattleSettlement(),
   gmSkipCreation: () => menusMod.gmSkipCreation(),
   creationSelectGender: (g) => menusMod.creationSelectGender(g),
   creationInputName: (ev, el) => menusMod.creationInputName(ev, el),
@@ -227,6 +232,50 @@ function animate() {
       return false;
     };
 
+    // 戰鬥打磨 5c：僅「Stage 2＋目標係存活敵人」時淡化其他敵人(40%)與我方(70%)；友方目標／離開即時回復（不受鏡頭開關阻擋）
+    const camCfg = (GAME_RULES && GAME_RULES.battleCamera) || {};
+    const activeTargetId = rt.previewTargetId || rt.currentTargetId;
+    const isEnemyTargetSelect = (
+      !rt.isExecuting &&
+      (!rt.battleEntrance || !rt.battleEntrance.active) &&
+      Number(gameState.ui?.cmdPopoverStage) === 2 &&
+      Array.isArray(rt.enemyState) &&
+      rt.enemyState.some(e => e && e.id === activeTargetId && e.hp > 0 && !e.captured)
+    );
+    const otherEnemyAlpha = camCfg.targetOtherEnemyOpacity ?? 0.40;
+    const partyFadeAlpha = camCfg.targetPartyOpacity ?? 0.70;
+    const otherHudAlpha = camCfg.targetOtherHudOpacity ?? 0.32;
+    const isPortraitView = window.innerHeight > 0 && (window.innerWidth / window.innerHeight) < 0.75;
+
+    const applyMeshOpacity = (mesh, targetAlpha) => {
+      if (!mesh || !mesh.material) return;
+      const mat = mesh.material;
+      if (mesh.userData._origAlphaTest === undefined) {
+        mesh.userData._origAlphaTest = mat.alphaTest ?? 0.5;
+        mesh.userData._origCastShadow = Boolean(mesh.castShadow);
+      }
+      const wantTransparent = targetAlpha < 0.995;
+      if (wantTransparent) {
+        if (!mat.transparent || mat.alphaTest > 0.05) {
+          mat.transparent = true;
+          mat.alphaTest = 0.02;
+          mat.depthWrite = false;
+          mat.needsUpdate = true;
+        }
+        mesh.castShadow = false;
+        mat.opacity = mat.opacity + (targetAlpha - mat.opacity) * 0.28;
+      } else {
+        if (mat.transparent || mat.opacity < 0.999 || mat.alphaTest !== mesh.userData._origAlphaTest) {
+          mat.opacity = 1.0;
+          mat.transparent = false;
+          mat.alphaTest = mesh.userData._origAlphaTest;
+          mat.depthWrite = true;
+          mat.needsUpdate = true;
+        }
+        mesh.castShadow = mesh.userData._origCastShadow;
+      }
+    };
+
     rt.partyState.forEach(p => {
       const isInParty = p.inParty !== false;
       if (p.mesh) {
@@ -235,6 +284,7 @@ function animate() {
           const frozen = applyStatusVisual(p);
           if (p.animator && !frozen) p.animator.update(dt);
           p.mesh.lookAt(rt.camera.position.x, p.mesh.position.y, rt.camera.position.z);
+          applyMeshOpacity(p.mesh, isEnemyTargetSelect ? partyFadeAlpha : 1.0);
         }
       }
       if (p.pet && p.pet.mesh) {
@@ -243,25 +293,31 @@ function animate() {
           const petFrozen = applyStatusVisual(p.pet);
           if (p.pet.animator && !petFrozen) p.pet.animator.update(dt);
           p.pet.mesh.lookAt(rt.camera.position.x, p.pet.mesh.position.y, rt.camera.position.z);
+          applyMeshOpacity(p.pet.mesh, isEnemyTargetSelect ? partyFadeAlpha : 1.0);
         }
       }
     });
 
     // B.2.1c: 更新戰鬥入場演出（角色步入陣位＋步行浮動）
     combatMod.updateBattleEntrance(performance.now());
+    // 戰鬥打磨 5c: 更新戰鬥鏡頭（揀指令推近＋敵方選目標 250% 特寫＋友方輕跟移）
+    sceneMod.updateBattleCamera();
 
     // 更新敵方動畫與 3D 腳下血條／頭頂弱點框投影
     rt.enemyState.forEach(e => {
       const hud = document.getElementById(`hud-${e.id}`);
       const hudTop = document.getElementById(`hud-top-${e.id}`);
       if (!hud) return;
-      if (e.hp <= 0) {
+      if (e.hp <= 0 || e.captured) {
         e.mesh.visible = false;
+        applyMeshOpacity(e.mesh, 1.0);
         hud.style.opacity = 0;
         hud.style.pointerEvents = 'none';
+        hud.classList.remove('closeup-target');
         if (hudTop) {
           hudTop.style.opacity = 0;
           hudTop.style.pointerEvents = 'none';
+          hudTop.classList.remove('closeup-target');
         }
         return;
       }
@@ -269,22 +325,45 @@ function animate() {
       if (e.animator && !e.broken) e.animator.update(dt);
       e.mesh.lookAt(rt.camera.position.x, e.mesh.position.y, rt.camera.position.z);
 
-      const isTargeted = (e.id === rt.currentTargetId);
+      const isTargeted = (e.id === activeTargetId);
+      const isCloseupTarget = isEnemyTargetSelect && isTargeted;
+      const eAlpha = (isEnemyTargetSelect && !isTargeted) ? otherEnemyAlpha : 1.0;
+      applyMeshOpacity(e.mesh, eAlpha);
+
+      const hudAlpha = (isEnemyTargetSelect && !isTargeted) ? otherHudAlpha : 1;
       const screenFeet = projectToScreen(e.mesh.position.clone().add(new THREE.Vector3(0, -0.18, 0)));
       hud.style.left = `${screenFeet.x}px`;
       hud.style.top = `${screenFeet.y}px`;
-      hud.style.opacity = 1;
+      hud.style.opacity = hudAlpha;
       hud.style.pointerEvents = 'auto';
       hud.classList.toggle('targeted', isTargeted);
+      hud.classList.toggle('closeup-target', isCloseupTarget);
 
       if (hudTop) {
         const headY = (e.renderScale || e.scale || 1.65) + (e.isBoss ? 0.16 : 0.12);
         const screenTop = projectToScreen(e.mesh.position.clone().add(new THREE.Vector3(0, headY, 0)));
-        hudTop.style.left = `${screenTop.x}px`;
-        hudTop.style.top = `${screenTop.y}px`;
-        hudTop.style.opacity = 1;
+        let topX = screenTop.x;
+        let topY = screenTop.y;
+        if (isCloseupTarget) {
+          const minTopY = isPortraitView ? 152 : 92;
+          topY = Math.max(minTopY, Math.min(window.innerHeight - 160, topY));
+          topX = Math.max(76, Math.min(window.innerWidth - 76, topX));
+        }
+        hudTop.style.left = `${topX}px`;
+        hudTop.style.top = `${topY}px`;
+        // 例外：Boss 蓄力警告任何時候保持全亮，只淡化非選中敵人的弱點條
+        const isChargingBoss = Boolean(e.charging && !e.broken);
+        const weakStrip = hudTop.querySelector('.weakness-strip');
+        if (isChargingBoss && hudAlpha < 1) {
+          hudTop.style.opacity = 1;
+          if (weakStrip) weakStrip.style.opacity = hudAlpha;
+        } else {
+          hudTop.style.opacity = hudAlpha;
+          if (weakStrip) weakStrip.style.opacity = '';
+        }
         hudTop.style.pointerEvents = 'auto';
         hudTop.classList.toggle('targeted', isTargeted);
+        hudTop.classList.toggle('closeup-target', isCloseupTarget);
       }
 
       document.getElementById(`ehp-${e.id}`).style.width = `${(e.hp / e.maxHp) * 100}%`;
@@ -337,9 +416,24 @@ function animate() {
     if (typeof syncBattleTargetMarker === 'function') syncBattleTargetMarker(t);
   }
 
-  // 攝影機平滑推軌 ＋ 微震
-  rt.camera.position.lerp(rt.desiredCamPos, 0.09);
-  const lookTarget = rt.desiredCamLook.clone();
+  // 攝影機平滑推軌 ＋ 平滑視線過渡 ＋ 微震
+  const camCfg = (GAME_RULES && GAME_RULES.battleCamera) || {};
+  const trPhaseCfg = (GAME_RULES && GAME_RULES.battleTransition && GAME_RULES.battleTransition.entranceCameraPhases) || {};
+  const isEntranceCam = gameState.mode === 'BATTLE' && Boolean(rt.battleEntrance && rt.battleEntrance.active);
+  const isCloseupCam = gameState.mode === 'BATTLE' && !isEntranceCam && rt.lastBattleCamMode === 'target_closeup';
+  const posAlpha = gameState.mode === 'BATTLE'
+    ? (isEntranceCam ? (trPhaseCfg.lerpPosAlpha ?? 0.16) : (isCloseupCam ? (camCfg.closeupLerpPosAlpha ?? 0.22) : (camCfg.lerpPosAlpha ?? 0.10)))
+    : 0.09;
+  const lookAlpha = gameState.mode === 'BATTLE'
+    ? (isEntranceCam ? (trPhaseCfg.lerpLookAlpha ?? 0.18) : (isCloseupCam ? (camCfg.closeupLerpLookAlpha ?? 0.24) : (camCfg.lerpLookAlpha ?? 0.11)))
+    : 0.16;
+  rt.camera.position.lerp(rt.desiredCamPos, posAlpha);
+  if (!rt.currentCamLook) {
+    rt.currentCamLook = rt.desiredCamLook.clone();
+  } else {
+    rt.currentCamLook.lerp(rt.desiredCamLook, lookAlpha);
+  }
+  const lookTarget = rt.currentCamLook.clone();
   if (rt.camShakeTime > 0) {
     rt.camShakeTime -= rawDt;
     const shakeAmp = rt.camShakeIntensity * Math.max(0, rt.camShakeTime * 3);
@@ -373,7 +467,23 @@ window.gmSkipCreation = menusMod.gmSkipCreation;
 window.gmSwitchPlayerJob = menusMod.gmSwitchPlayerJob;
 window.openCharacterCreation = menusMod.openCharacterCreation;
 window.skipBattleEntrance = combatMod.skipBattleEntrance;
+window.getBattleEntranceState = combatMod.getBattleEntranceState;
+window.skipBattleTransition = transitionMod.skipBattleTransition;
+window.getBattleTransitionState = transitionMod.getBattleTransitionState;
+window.setReducedMotionEnabled = menusMod.setReducedMotionEnabled;
+window.toggleReducedMotionEnabled = menusMod.toggleReducedMotionEnabled;
+window.assignEnemyRollCallLabels = combatMod.assignEnemyRollCallLabels;
+window.clearBattleRollCall = combatMod.clearBattleRollCall;
+window.showBattleSettlement = combatMod.showBattleSettlement;
+window.dismissBattleSettlement = combatMod.dismissBattleSettlement;
+window.syncBattleDescBar = battleUIMod.syncBattleDescBar;
+window.getBattleDescText = battleUIMod.getBattleDescText;
+window.formatBattleDesc = battleUIMod.formatBattleDesc;
+window.getBattleDescMarqueeState = battleUIMod.getBattleDescMarqueeState;
 window.setBattleEntranceEnabled = menusMod.setBattleEntranceEnabled;
+window.setBattleCameraEnabled = menusMod.setBattleCameraEnabled;
+window.computeBattleCameraPose = sceneMod.computeBattleCameraPose;
+window.setPreviewTarget = battleUIMod.setPreviewTarget;
 window.startBattleEncounter = combatMod.startBattleEncounter;
 window.getMapEngineStats = getMapEngineStats;
 window.enterChunkMapZone = overworldMod.enterChunkMapZone;
@@ -408,6 +518,7 @@ window.__devState = { gameState, rt };
 function bootGame() {
   try {
     bindDelegatedEvents();
+    battleUIMod.initBattleDescBar();
     const dataAudit = verifyGameDataPurity();
     if (!dataAudit.valid) {
       console.warn('GAME_DATA 純資料驗證警告:', dataAudit.issues);

@@ -110,8 +110,7 @@ function _spawnOneEnemy(playerWorldPos, forceElite = null) {
   // Muse 補充規範：spawn 時即決定是否為 10% 精英單隻（地圖變色與戰鬥完全一致）
   const eliteChance = Number(GAME_DATA.encounters?.eliteSpawnChance ?? 0.10);
   const isElite = forceElite !== null ? Boolean(forceElite) : (Math.random() < eliteChance);
-  const prefix = GAME_DATA.encounters?.elite?.prefix || '精英・';
-  const displayName = isElite ? `${prefix}${tpl.name}` : tpl.name;
+  const displayName = tpl.name;
 
   const wp = mapTileToWorld(mapDef, spawnTile.x, spawnTile.y);
   const size = isElite ? 1.48 : 1.25;

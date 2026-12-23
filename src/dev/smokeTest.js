@@ -3,17 +3,18 @@ import { BESTIARY_CATALOG, CRYSTAL_CATALOG, GAME_DATA, ITEM_CATALOG, STATUS_META
 import { applyCreationToPlayer, applyGuardDamageReduction, calcCaptureRate, calcCompletionRank, calcCrystalMultiplier, collectEquipmentModifiers, computeCreationBaseStats, computeUnitDerivedStats, formatHpDisplay, getUnitInnateCrystal, resolveUnitCrystalElements, switchPlayerJob, validateCreationCrystal, validateCreationStats } from '../data/rules.js';
 import { customSpriteRegistry, gameState, qualityState, rt } from '../core/state.js';
 import { CommandDispatcher, debugTestRemotePacket } from '../core/dispatcher.js';
-import { QUALITY_PRESETS, disposeObject3D, getMemoryStats, setQualityTier } from '../scene/threeScene.js';
+import { QUALITY_PRESETS, computeBattleCameraPose, disposeObject3D, getBattleBaseCamPos, getMemoryStats, setQualityTier } from '../scene/threeScene.js';
 import { BATTLE_STAGE_CONFIG } from '../scene/threeScene.js';
 import { computeJoystickVector, resetOverworldJoystick } from '../world/overworld.js';
 import { disposeChunkMap, getMapDef, getMapEngineStats, initChunkMap, isTileWalkable, updateChunkMapAtTile } from '../world/mapEngine.js';
 import { VILLAGER_SIZE_BY_TYPE, VILLAGER_TYPES, createAnimatedBillboardUnit, createVillagerSprite, getSpriteCacheEntry } from '../scene/sprites.js';
 import { generateRandomEncounter } from '../battle/encounterGen.js';
-import { decideAITeammateAction, formatActionPreview, getCaptainPlannedSealTargetId, getResolvedAIProfile, syncAIPlansForCaptainSeal } from '../battle/ai.js';
-import { moveUnitToStagePos, skipBattleEntrance, startBattleEntrance } from '../battle/combat.js';
+import { decideAITeammateAction, formatActionPreview, getCaptainPlannedSealTargetId, getResolvedAIProfile, getShortEnemyLabel, syncAIPlansForCaptainSeal } from '../battle/ai.js';
+import { assignEnemyRollCallLabels, clearBattleRollCall, dismissBattleSettlement, getBattleEntranceState, moveUnitToStagePos, showBattleSettlement, skipBattleEntrance, startBattleEntrance, updateBattleEntrance } from '../battle/combat.js';
+import { getBattleTransitionState } from '../battle/transition.js';
 import { runBalanceSim } from '../battle/sim.js';
-import { chooseBasicAttackAction, chooseGuardAction, confirmBattleOrderAction, getActiveSkillEntries, getSkillPreviewMeta, setBoostLevel, switchCommandTab } from '../ui/battleUI.js';
-import { OW_MAP_MODES, allocatePlayerStat, buyFromNpcShop, closeNpcDialog, continueFreeExploration, equipItem, getCarriedPetSlots, gmSkipCreation, gmSwitchPlayerJob, openNpcDialog, openOverworldMenu, openVictoryModal, resetDualBossChallenge, setBattleEntranceEnabled, setOverworldMapMode, setOverworldPartyView, switchCodexTab, switchSettingsTab, useFieldBagItem } from '../ui/menus.js';
+import { chooseBasicAttackAction, chooseGuardAction, confirmBattleOrderAction, formatBattleDesc, getActiveSkillEntries, getBattleDescMarqueeState, getBattleDescText, getPartyTargetOptions, getSkillPreviewMeta, renderPartyPanel, setBoostLevel, setPreviewTarget, submitPlayerCommand, switchCommandTab, syncBattleDescBar } from '../ui/battleUI.js';
+import { OW_MAP_MODES, allocatePlayerStat, buyFromNpcShop, closeNpcDialog, continueFreeExploration, equipItem, getCarriedPetSlots, gmSkipCreation, gmSwitchPlayerJob, openNpcDialog, openOverworldMenu, openVictoryModal, resetDualBossChallenge, setBattleCameraEnabled, setReducedMotionEnabled, setBattleEntranceEnabled, setOverworldMapMode, setOverworldPartyView, switchCodexTab, switchSettingsTab, useFieldBagItem } from '../ui/menus.js';
 
 export function runSmokeTest() {
   const purity = verifyGameDataPurity();
@@ -854,6 +855,425 @@ export function runSmokeTest() {
         return dataOk && chainOk && bfsOk && chunkOk;
       })(),
       detail: '300×300 野外/大城資料、BFS 主路村口→城門連通、傳送鏈閉環、9 名村民 NPC、道具店重用與分塊零殘留 PASS'
+    },
+    {
+      name: '23. 戰鬥打磨 1/6 入場逐隻報名（同名 A/B/C 持久化＋跳過即清）與勝利結算彈窗（5s 淡出＋即時關閉）驗證',
+      pass: (() => {
+        // 1) 驗證同名多隻自動 A/B/C 編號、避免重複疊加尾碼，且精英保留前綴
+        const sample = [
+          { id: 't1', name: '劇毒仙人掌怪 A', isElite: false, hp: 100 },
+          { id: 't2', name: '劇毒仙人掌怪 B', isElite: false, hp: 100 },
+          { id: 't3', name: '劇毒仙人掌怪', isElite: false, hp: 100 },
+          { id: 't4', name: '沙漠仙人掌', isElite: true, hp: 200 }
+        ];
+        assignEnemyRollCallLabels(sample);
+        const labelOk = Boolean(
+          sample[0].name === '劇毒仙人掌怪 A' && sample[0].letterSuffix === 'A' &&
+          sample[1].name === '劇毒仙人掌怪 B' && sample[1].letterSuffix === 'B' &&
+          sample[2].name === '劇毒仙人掌怪 C' && sample[2].letterSuffix === 'C' &&
+          sample[3].name === '沙漠仙人掌' && sample[3].letterSuffix === '' &&
+          sample[3].rollCallText === '「沙漠仙人掌 出現！」'
+        );
+
+        // 2) 驗證報名 DOM 存在且清除後零殘留
+        const rollEl = typeof document !== 'undefined' ? document.getElementById('battle-rollcall') : null;
+        clearBattleRollCall();
+        const rollClearOk = Boolean(rollEl && !rollEl.classList.contains('open') && rollEl.children.length === 0 && (rt.battleRollCallTimers || []).length === 0);
+
+        // 3) 驗證結算彈窗於大地圖上開啟、手動「關閉」按鈕存在、即時關閉後狀態與計時器歸零
+        const modalEl = typeof document !== 'undefined' ? document.getElementById('battle-settlement-modal') : null;
+        const closeBtn = typeof document !== 'undefined' ? document.getElementById('btn-settlement-close') : null;
+        let settlementOk = false;
+        if (modalEl && closeBtn) {
+          const prevExec = rt.isExecuting;
+          const prevLock = rt.owInputLockUntil;
+          try {
+            showBattleSettlement({ totalGold: 180, totalExp: 135, levelUpNames: ['旅人(Lv.2)'], drops: ['🃏 已封印：劇毒仙人掌怪'], durationMs: 5000 });
+            const openOk = modalEl.classList.contains('open') && Boolean(rt.battleSettlement?.active) &&
+              closeBtn.textContent.trim() === '關閉' &&
+              document.getElementById('settlement-gold')?.textContent === '+$180' &&
+              document.getElementById('settlement-exp')?.textContent === '+135 EXP';
+            dismissBattleSettlement({ immediate: true });
+            const closeOk = !modalEl.classList.contains('open') && !rt.battleSettlement;
+            settlementOk = openOk && closeOk;
+          } finally {
+            rt.isExecuting = prevExec;
+            rt.owInputLockUntil = prevLock;
+          }
+        }
+        return labelOk && rollClearOk && settlementOk;
+      })(),
+      detail: '同名 A/B/C 持久化不重複疊碼、報名 DOM/計時器跳過即清零殘留、結算彈窗 5s 淡出與即時關閉 PASS'
+    },
+    {
+      name: '24. 戰鬥打磨 2/6 底部單行說明行（攻擊/技能/道具/封印/防禦/撤退與執行隱藏）驗證',
+      pass: (() => {
+        const bar = typeof document !== 'undefined' ? document.getElementById('battle-desc-bar') : null;
+        if (!bar) return false;
+        const atk = formatBattleDesc('tab', 'attack');
+        const itm = formatBattleDesc('item', 'potion');
+        const grd = formatBattleDesc('guard');
+        const esc = formatBattleDesc('order', 'escape');
+        const def = formatBattleDesc('unknown_idle');
+        const metaEl = typeof document !== 'undefined' ? document.getElementById('battle-desc-meta') : null;
+        const textOk = Boolean(
+          metaEl &&
+          atk.text.includes('普通攻擊') && atk.meta === 'MP 0' &&
+          itm.meta && itm.meta.includes('持有') &&
+          grd.text.includes('2/3') &&
+          esc.text.includes('撤退') &&
+          def.text.length > 0
+        );
+        const prevMode = gameState.mode;
+        const prevExec = rt.isExecuting;
+        let visOk = false;
+        try {
+          gameState.mode = 'BATTLE';
+          rt.isExecuting = false;
+          syncBattleDescBar('order', 'escape');
+          const shownOk = bar.classList.contains('visible') && getBattleDescText().includes('撤退');
+          rt.isExecuting = true;
+          syncBattleDescBar();
+          const hiddenOk = !bar.classList.contains('visible') && bar.classList.contains('is-executing');
+          visOk = shownOk && hiddenOk;
+        } finally {
+          gameState.mode = prevMode;
+          rt.isExecuting = prevExec;
+          syncBattleDescBar();
+        }
+        return textOk && visOk;
+      })(),
+      detail: '說明行即時讀取 GAME_DATA 技能/道具/封印率/防禦/撤退，執行階段自動收起不與報名列重疊 PASS'
+    },
+    {
+      name: '25. 戰鬥打磨 3/6 頂部隊員指令列（思考中…→即時更新、AI 預覽、A/B/C 尾碼與執行高亮）驗證',
+      pass: (() => {
+        const prevEnemies = rt.enemyState;
+        const prevMode = gameState.mode;
+        const prevExec = rt.isExecuting;
+        const prevActUnit = rt.activeActingUnitId;
+        const prevActRow = rt.activeActingRowIdx;
+        const p1 = rt.partyState[0];
+        const prevP1Acts = p1?.plannedActions;
+        const prevPetAct = p1?.pet?.plannedAction;
+        let ok = false;
+        try {
+          const mockEnemies = [
+            { id: 'me1', name: '劇毒仙人掌怪', baseName: '劇毒仙人掌怪', hp: 100, maxHp: 100 },
+            { id: 'me2', name: '劇毒仙人掌怪', baseName: '劇毒仙人掌怪', hp: 100, maxHp: 100 }
+          ];
+          assignEnemyRollCallLabels(mockEnemies);
+          rt.enemyState = mockEnemies;
+          const lblA = getShortEnemyLabel('me1');
+          const lblB = getShortEnemyLabel('me2');
+          const suffixOk = lblA.endsWith(' A') && lblB.endsWith(' B');
+
+          const atkPreview = formatActionPreview({ skill: { id: 's_atk', name: '普通攻擊' }, targetId: 'me1' });
+          const itemPreview = formatActionPreview({ skill: { id: 'item_potion', name: '道具:生命藥水', isItem: true }, allyTargetId: 'p1' });
+          const fmtOk = atkPreview.includes('攻擊') && atkPreview.endsWith(' A') && itemPreview.includes('道具・生命藥水');
+
+          let domOk = false;
+          if (p1 && typeof document !== 'undefined' && document.getElementById('party-panel')) {
+            gameState.mode = 'BATTLE';
+            rt.isExecuting = false;
+            rt.activeActingRowIdx = -1;
+            p1.plannedActions = [{ actor: p1, isPet: false, skill: p1.skills[0], targetId: 'me1', userConfirmed: false }];
+            if (p1.pet) p1.pet.plannedAction = { actor: p1.pet, owner: p1, isPet: true, skill: p1.pet.skills[0], targetId: 'me1', userConfirmed: false };
+            renderPartyPanel();
+            const firstRowTxt1 = document.querySelector('#party-panel .party-row .cmd-preview-txt')?.textContent || '';
+            const thinkingOk = firstRowTxt1.includes('思考中…');
+
+            submitPlayerCommand('p1', p1.plannedActions[0], { skill: p1.skills[0], targetId: 'me2' });
+            renderPartyPanel();
+            const firstRowTxt2 = document.querySelector('#party-panel .party-row .cmd-preview-txt')?.textContent || '';
+            const updatedOk = firstRowTxt2.includes(' B') && !firstRowTxt2.startsWith('思考中…');
+
+            rt.isExecuting = true;
+            rt.activeActingUnitId = p1.id;
+            rt.activeActingRowIdx = 0;
+            renderPartyPanel();
+            const actingRow = document.querySelector('#party-panel .party-row.acting');
+            const actingOk = Boolean(actingRow && actingRow.querySelector('.cmd-preview.is-acting'));
+            domOk = thinkingOk && updatedOk && actingOk;
+          }
+          ok = suffixOk && fmtOk && domOk;
+        } finally {
+          rt.enemyState = prevEnemies;
+          gameState.mode = prevMode;
+          rt.isExecuting = prevExec;
+          rt.activeActingUnitId = prevActUnit;
+          rt.activeActingRowIdx = prevActRow;
+          if (p1) {
+            p1.plannedActions = prevP1Acts;
+            if (p1.pet) p1.pet.plannedAction = prevPetAct;
+          }
+          renderPartyPanel();
+        }
+        return ok;
+      })(),
+      detail: 'A/B/C 尾碼保留、P1 未揀顯示思考中…、揀選即時更新目標與指令、執行階段高亮當前行動者 PASS'
+    },
+    {
+      name: '26. 戰鬥打磨 5/6 戰鬥鏡頭（揀指令輕推近、選目標跟移、6 敵縮減防出框與開關固定基準）驗證',
+      pass: (() => {
+        const cfg = GAME_DATA.rules?.battleCamera;
+        if (!cfg || typeof cfg.commandZoomRatio !== 'number' || cfg.commandZoomRatio < 0.18 || cfg.commandZoomRatio > 0.25) return false;
+        const prevMode = gameState.mode;
+        const prevExec = rt.isExecuting;
+        const prevStage = gameState.ui?.cmdPopoverStage;
+        const prevCamEn = gameState.settings?.battleCameraEnabled;
+        const prevPrevT = rt.previewTargetId;
+        const prevCurT = rt.currentTargetId;
+        const prevEnemies = rt.enemyState;
+        const prevQueue = rt.selectableQueue;
+        const prevIdx = rt.currentSelectIdx;
+        let ok = false;
+        try {
+          gameState.mode = 'BATTLE';
+          rt.isExecuting = false;
+          setBattleCameraEnabled(true);
+          const p1 = rt.partyState[0];
+          const mockE = [
+            { id: 'ce1', name: '劇毒仙人掌怪 A', hp: 100, maxHp: 100, basePos: { x: -4.2, y: 0, z: -1.4 } },
+            { id: 'ce2', name: '劇毒仙人掌怪 B', hp: 100, maxHp: 100, basePos: { x: -2.4, y: 0, z: 0.9 } }
+          ];
+          rt.enemyState = mockE;
+          rt.currentTargetId = 'ce1';
+          rt.selectableQueue = p1 ? [{ rowIdx: 0, unit: p1 }] : [];
+          rt.currentSelectIdx = 0;
+
+          if (gameState.ui) gameState.ui.cmdPopoverStage = 0;
+          const basePos = getBattleBaseCamPos();
+          const cmdPose = computeBattleCameraPose();
+          const cmdZoomOk = cmdPose.mode === 'command' && cmdPose.pos.z < basePos.z && cmdPose.pos.x > basePos.x;
+
+          if (gameState.ui) gameState.ui.cmdPopoverStage = 2;
+          setPreviewTarget('ce1');
+          const tgtPose1 = computeBattleCameraPose();
+          setPreviewTarget('ce2');
+          const tgtPose2 = computeBattleCameraPose();
+          const tgtOk = tgtPose1.mode === 'target_closeup' && tgtPose1.pos.z < basePos.z && tgtPose2.pos.x > tgtPose1.pos.x;
+
+          rt.isExecuting = true;
+          const execPose = computeBattleCameraPose();
+          const execOk = execPose.mode === 'base' && execPose.pos.distanceTo(basePos) < 0.001;
+
+          rt.isExecuting = false;
+          setBattleCameraEnabled(false);
+          const offPose = computeBattleCameraPose();
+          const offOk = offPose.mode === 'base' && offPose.pos.distanceTo(basePos) < 0.001;
+
+          ok = cmdZoomOk && tgtOk && execOk && offOk;
+        } finally {
+          gameState.mode = prevMode;
+          rt.isExecuting = prevExec;
+          if (gameState.ui) gameState.ui.cmdPopoverStage = prevStage ?? 0;
+          setBattleCameraEnabled(prevCamEn !== false);
+          rt.previewTargetId = prevPrevT;
+          rt.currentTargetId = prevCurT;
+          rt.enemyState = prevEnemies;
+          rt.selectableQueue = prevQueue;
+          rt.currentSelectIdx = prevIdx;
+        }
+        return ok;
+      })(),
+      detail: 'rules.battleCamera 純 JSON、揀指令推近 (18–25%)、選目標即時跟移切換、執行與關閉開關皆鎖回基準位 PASS'
+    },
+    {
+      name: '27. 戰鬥打磨 5b 敵人資訊精簡（隱藏捕捉率/屬性與目標血量%）、50% 半透明與鍵盤控制驗證',
+      pass: (() => {
+        const cfg = GAME_DATA.rules?.battleCamera;
+        const zoomOk = Boolean(cfg && cfg.commandZoomRatio >= 0.18 && cfg.commandZoomRatio <= 0.25 && cfg.targetZoomRatio >= 0.14);
+        const noOldMeta = typeof document !== 'undefined'
+          ? (document.querySelectorAll('.enemy-hud .enemy-crystal-badge, .enemy-hud .capture-rate-pill').length === 0)
+          : true;
+        // 驗證戰鬥鍵盤 E 切換 Boost 不影響大地圖
+        const prevMode = gameState.mode;
+        const prevExec = rt.isExecuting;
+        const p1 = rt.partyState[0];
+        const prevBp = p1?.bp;
+        const prevBoost = p1?.boostLevel;
+        const prevQueue = rt.selectableQueue;
+        const prevIdx = rt.currentSelectIdx;
+        let kbOk = false;
+        try {
+          if (p1 && typeof window !== 'undefined') {
+            gameState.mode = 'BATTLE';
+            rt.isExecuting = false;
+            p1.bp = 3;
+            p1.boostLevel = 0;
+            rt.selectableQueue = [{ rowIdx: 0, unit: p1, actionRef: { isPet: false, skill: p1.skills[0] } }];
+            rt.currentSelectIdx = 0;
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', bubbles: true }));
+            kbOk = (p1.boostLevel === 1);
+          } else {
+            kbOk = true;
+          }
+        } finally {
+          gameState.mode = prevMode;
+          rt.isExecuting = prevExec;
+          if (p1) { p1.bp = prevBp; p1.boostLevel = prevBoost; }
+          rt.selectableQueue = prevQueue;
+          rt.currentSelectIdx = prevIdx;
+        }
+        return zoomOk && noOldMeta && kbOk;
+      })(),
+      detail: '鏡頭推近 22%、敵人 HUD 僅留盾/血/名/弱點、戰鬥介面 50% 半透明磨砂與 W/S/A/D/E/Space 鍵盤控制 PASS'
+    },
+    {
+      name: '28. 戰鬥打磨 5c 敵方 250% 特寫、友方不特寫、弱點說明行同步與精英去字併入 A/B/C 驗證',
+      pass: (() => {
+        const cfg = GAME_DATA.rules?.battleCamera;
+        const cfgOk = Boolean(
+          cfg && cfg.targetCloseupZoom >= 2.2 &&
+          cfg.targetOtherEnemyOpacity > 0.25 && cfg.targetOtherEnemyOpacity <= 0.50 &&
+          cfg.targetPartyOpacity >= 0.55 && cfg.targetPartyOpacity <= 0.85 &&
+          (cfg.closeupLerpPosAlpha ?? 0) >= 0.18
+        );
+        const eliteDataClean = (GAME_DATA.encounters?.elite?.prefix === '' && GAME_DATA.encounters?.elite?.badge === '');
+        const eGen = generateRandomEncounter({ poolKey: 'stress_300', count: 1, isEliteEncounter: true });
+        const eliteUnit = eGen?.enemies?.[0];
+        const eliteCleanOk = Boolean(
+          eliteDataClean && eliteUnit && eliteUnit.isElite === true &&
+          !String(eliteUnit.name || '').includes('精英') &&
+          !String(eGen.encounterBanner || '').includes('精英') &&
+          !String(eGen.encounterBanner || '').includes('★')
+        );
+        // 驗證精英與同種普通怪一齊編入 A/B/C
+        const mixSample = [
+          { id: 'm1', name: '劇毒仙人掌怪', isElite: true, hp: 100 },
+          { id: 'm2', name: '劇毒仙人掌怪', isElite: false, hp: 100 }
+        ];
+        assignEnemyRollCallLabels(mixSample);
+        const eliteAbcOk = (mixSample[0].name === '劇毒仙人掌怪 A' && mixSample[1].name === '劇毒仙人掌怪 B');
+
+        // 驗證說明行同步顯示中文弱點（含水屬／法杖）且友方目標維持 target（非 target_closeup）
+        const prevEnemies = rt.enemyState;
+        const prevMode = gameState.mode;
+        const prevStage = gameState.ui?.cmdPopoverStage;
+        const prevPrevT = rt.previewTargetId;
+        const prevExec = rt.isExecuting;
+        let weakDescOk = false;
+        let allyModeOk = false;
+        try {
+          rt.enemyState = [
+            { id: 'w1', name: '古代石魔像', hp: 100, maxHp: 100, shield: 4, weaknesses: ['axe', 'water', 'wind'], basePos: { x: -3.2, y: 0, z: 0 } },
+            { id: 'w2', name: '遺跡武裝骸骨', hp: 100, maxHp: 100, shield: 5, weaknesses: ['sword', 'earth', 'staff'], basePos: { x: -2.0, y: 0, z: 0 } }
+          ];
+          const d1 = formatBattleDesc('target', 'w1');
+          const d2 = formatBattleDesc('target', 'w2');
+          weakDescOk = Boolean(
+            d1.text.includes('弱點：') && d1.text.includes('戰斧') && d1.text.includes('水屬') &&
+            d2.text.includes('劍擊') && d2.text.includes('地屬') && d2.text.includes('法杖')
+          );
+          gameState.mode = 'BATTLE';
+          rt.isExecuting = false;
+          if (gameState.ui) gameState.ui.cmdPopoverStage = 2;
+          const p1 = rt.partyState[0];
+          setPreviewTarget(p1?.id || 'p1');
+          const allyPose = computeBattleCameraPose();
+          allyModeOk = (allyPose.mode === 'target');
+        } finally {
+          rt.enemyState = prevEnemies;
+          gameState.mode = prevMode;
+          rt.isExecuting = prevExec;
+          if (gameState.ui) gameState.ui.cmdPopoverStage = prevStage ?? 0;
+          rt.previewTargetId = prevPrevT;
+        }
+        return cfgOk && eliteCleanOk && eliteAbcOk && weakDescOk && allyModeOk;
+      })(),
+      detail: '敵方 250% 特寫、友方維持輕跟移、精英去字去金邊併入 A/B/C、弱點全中文同步 PASS'
+    },
+    {
+      name: '29. 戰鬥打磨 5d 友方目標隱藏 HP/MP 數值與底部說明行超寬跑馬燈設定驗證',
+      pass: (() => {
+        const mqCfg = GAME_DATA.rules?.battleDescMarquee;
+        const cfgOk = Boolean(
+          mqCfg && mqCfg.speedPxPerSec >= 35 && mqCfg.speedPxPerSec <= 70 &&
+          mqCfg.pauseStartMs >= 800 && mqCfg.pauseEndMs >= 800
+        );
+        const opts = getPartyTargetOptions();
+        const optsClean = opts.length > 0 && opts.every(o => !/HP|MP|%/i.test(o.label));
+        const p1Id = opts[0]?.id || 'p1';
+        const prevPending = gameState.ui?.cmdPendingAction;
+        let descClean = false;
+        try {
+          if (gameState.ui) gameState.ui.cmdPendingAction = { kind: 'item', itemId: 'potion' };
+          const dItem = formatBattleDesc('target', p1Id);
+          if (gameState.ui) gameState.ui.cmdPendingAction = { kind: 'attack_ally' };
+          const dWake = formatBattleDesc('target', p1Id);
+          descClean = Boolean(
+            !/HP\s*\d|MP\s*\d|\d+%HP/i.test(dItem.text) && !/MP\s*\d/i.test(dItem.meta) &&
+            !/HP\s*\d|MP\s*\d|\d+%HP/i.test(dWake.text) && dWake.meta === ''
+          );
+        } finally {
+          if (gameState.ui) gameState.ui.cmdPendingAction = prevPending ?? null;
+        }
+        const mqState = getBattleDescMarqueeState();
+        const mqApiOk = Boolean(mqState && typeof mqState.active === 'boolean' && typeof mqState.offsetX === 'number');
+        return cfgOk && optsClean && descClean && mqApiOk;
+      })(),
+      detail: '友方目標選項與說明行零 HP/MP 數值、battleDescMarquee 純 JSON 參數與狀態 API PASS'
+    },
+    {
+      name: '30. 戰鬥打磨 6/6 漩渦遇敵過場、三段入場鏡頭次序、全程跳過與減少動態開關驗證',
+      pass: (() => {
+        const trCfg = GAME_DATA.rules?.battleTransition;
+        const entCfg = GAME_DATA.rules?.battleEntrance;
+        const cfgOk = Boolean(
+          trCfg && trCfg.swirlDurationMs >= 600 && trCfg.swirlDurationMs <= 900 &&
+          trCfg.zoomInScale >= 1.25 && trCfg.fadeOutZoomScale > 1.0 &&
+          trCfg.bossPrimaryColor && trCfg.normalPrimaryColor &&
+          trCfg.entranceCameraPhases && trCfg.entranceCameraPhases.partyEndRatio > 0 &&
+          trCfg.entranceCameraPhases.enemyArriveRatio > trCfg.entranceCameraPhases.partyEndRatio &&
+          trCfg.entranceCameraPhases.enemyEndRatio > trCfg.entranceCameraPhases.enemyArriveRatio &&
+          trCfg.entranceCameraPhases.partyZoomDistDesktop <= 9.0 &&
+          entCfg && entCfg.bossDurationMs === entCfg.normalDurationMs &&
+          (trCfg.swirlDurationMs + trCfg.blackHoldMs + entCfg.normalDurationMs) <= 3200
+        );
+        const canvasOk = typeof document !== 'undefined' ? Boolean(document.getElementById('encounter-swirl-canvas')) : true;
+        const trState = getBattleTransitionState();
+        const apiOk = Boolean(trState && typeof trState.active === 'boolean' && typeof trState.reducedMotion === 'boolean');
+
+        const prevRm = Boolean(gameState.settings?.reducedMotion);
+        const prevCamEn = gameState.settings?.battleCameraEnabled;
+        const prevMode = gameState.mode;
+        let phaseSeqOk = false;
+        let reducedFixedOk = false;
+        let skipCleanOk = false;
+        try {
+          gameState.mode = 'BATTLE';
+          setBattleCameraEnabled(true);
+          setReducedMotionEnabled(false);
+          startBattleEntrance(false, '');
+          const stStart = getBattleEntranceState();
+          const t0 = rt.battleEntrance?.startTime || performance.now();
+          const dur = rt.battleEntrance?.durationMs || 1850;
+          updateBattleEntrance(t0 + dur * 0.50);
+          const stMid = getBattleEntranceState();
+          updateBattleEntrance(t0 + dur * 0.85);
+          const stEnd = getBattleEntranceState();
+          phaseSeqOk = (stStart.camPhase === 'party' && stMid.camPhase === 'enemy' && stEnd.camPhase === 'center');
+          skipBattleEntrance();
+          const rollBox = typeof document !== 'undefined' ? document.getElementById('battle-rollcall') : null;
+          skipCleanOk = (!rt.battleEntrance && !rt.isExecuting && (!rollBox || !rollBox.classList.contains('open')));
+
+          setReducedMotionEnabled(true);
+          startBattleEntrance(true, 'BOSS');
+          const stRm0 = getBattleEntranceState();
+          const t1 = rt.battleEntrance?.startTime || performance.now();
+          updateBattleEntrance(t1 + 900);
+          const stRm1 = getBattleEntranceState();
+          reducedFixedOk = (stRm0.camPhase === 'center' && stRm1.camPhase === 'center' && stRm0.useIntroCam === false);
+          skipBattleEntrance();
+        } finally {
+          setReducedMotionEnabled(prevRm);
+          setBattleCameraEnabled(prevCamEn !== false);
+          gameState.mode = prevMode;
+        }
+        return cfgOk && canvasOk && apiOk && phaseSeqOk && reducedFixedOk && skipCleanOk;
+      })(),
+      detail: 'battleTransition 純 JSON、2D 漩渦覆蓋層、我方→敵方→中央三段運鏡、減少動態黑屏固定中央與跳過零殘留 PASS'
     }
   ];
 

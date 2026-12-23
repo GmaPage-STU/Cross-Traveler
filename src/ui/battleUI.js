@@ -102,7 +102,8 @@ export function renderPartyPanel() {
 
   container.innerHTML = walletBarHTML + rt.partyState.map((p, idx) => {
     if (p.inParty === false) return '';
-    const isRowActive = isBattleMode && activeItem && activeItem.rowIdx === idx;
+    const isRowActing = Boolean(isBattleMode && rt.isExecuting && rt.activeActingRowIdx === idx);
+    const isRowActive = Boolean(isBattleMode && !rt.isExecuting && activeItem && activeItem.rowIdx === idx);
     const bpDots = [0, 1, 2, 3, 4].map(i => {
       let cls = 'bp-dot';
       if (i < p.bp) cls += ' filled';
@@ -143,15 +144,33 @@ export function renderPartyPanel() {
     `;
 
     let cmdText = '';
+    let isThinkingCmd = false;
     if (isBattleMode) {
       const boostTag = p.boostLevel > 0 ? `<strong style="color:#00e5ff">[BP+${p.boostLevel}]</strong> ` : '';
+      const actPrefix = isRowActing ? '<span class="cmd-acting-dot">▶</span>' : '';
       const pSt = ensureStatuses(p);
-      const pCmdMain = pSt.petrify > 0 ? '🪨 石化無法行動' : formatActionPreview(p.plannedActions?.[0]);
+      const act0 = p.plannedActions?.[0];
+      const act1 = p.plannedActions?.[1];
+      const petAct = p.pet?.plannedAction;
+      const fmtSlot = (a) => (!p.isAI && !rt.isExecuting && a && a.userConfirmed === false) ? '思考中…' : formatActionPreview(a);
+      const pCmdMain = pSt.petrify > 0 ? '🪨 石化無法行動' : fmtSlot(act0);
       const petSt = p.pet ? ensureStatuses(p.pet) : {};
-      const petCmdMain = petSt.petrify > 0 ? '🪨 石化' : formatActionPreview(p.pet?.plannedAction);
-      cmdText = p.hasPet
-        ? `${boostTag}${pCmdMain} ｜ ${petCmdMain}`
-        : `${boostTag}${pCmdMain} ＋ ${pSt.petrify > 0 ? '無法行動' : formatActionPreview(p.plannedActions?.[1])}`;
+      const petCmdMain = petSt.petrify > 0 ? '🪨 石化' : fmtSlot(petAct);
+      if (p.hasPet) {
+        const bothThinking = !p.isAI && !rt.isExecuting && pSt.petrify <= 0 && petSt.petrify <= 0 &&
+          act0?.userConfirmed === false && (!p.pet || p.pet.hp <= 0 || petAct?.userConfirmed === false);
+        isThinkingCmd = bothThinking;
+        cmdText = bothThinking
+          ? `${actPrefix}${boostTag}思考中…`
+          : `${actPrefix}${boostTag}${pCmdMain} ｜ ${petCmdMain}`;
+      } else {
+        const bothThinking = !p.isAI && !rt.isExecuting && pSt.petrify <= 0 &&
+          act0?.userConfirmed === false && act1?.userConfirmed === false;
+        isThinkingCmd = bothThinking;
+        cmdText = bothThinking
+          ? `${actPrefix}${boostTag}思考中…`
+          : `${actPrefix}${boostTag}${pCmdMain} ＋ ${pSt.petrify > 0 ? '無法行動' : fmtSlot(act1)}`;
+      }
     } else if (p.hasPet && p.pet) {
       const loyaltyTag = !p.isAI ? ` (💖${p.pet.loyalty ?? GAME_RULES.loyalty.max})` : '';
       cmdText = `🗺️ 探索跟隨 · 🐾 ${p.pet.name}${loyaltyTag}`;
@@ -169,7 +188,7 @@ export function renderPartyPanel() {
       ? `<div class="mobile-pet-hp-bar" title="寵物 ${p.pet.name} HP ${formatHpDisplay(p.pet.hp)}/${formatStatDisplay(p.pet.maxHp)}"><span class="mobile-pet-mini-label">${p.pet.name} ${formatHpDisplay(p.pet.hp)}/${formatStatDisplay(p.pet.maxHp)}</span><div class="mobile-pet-hp-track"><div class="mobile-pet-hp-fill ${getHpBarStateClass(p.pet.hp, p.pet.maxHp)}" style="width:${Math.max(0, Math.min(100, (p.pet.hp / Math.max(1, p.pet.maxHp)) * 100))}%"></div></div></div>`
       : '';
     return `
-      <div class="party-row ${isRowActive ? 'selecting' : ''} ${isMobileExpanded ? 'mobile-expanded' : ''}" data-action="selectRowUnit" data-arg="${idx}" data-arg-type="number">
+      <div class="party-row ${isRowActive ? 'selecting' : ''} ${isRowActing ? 'acting' : ''} ${isMobileExpanded ? 'mobile-expanded' : ''}" data-action="selectRowUnit" data-arg="${idx}" data-arg-type="number">
         <div class="unit-card">
           <div class="unit-header">
             <span class="unit-name">${p.name}</span>
@@ -191,7 +210,7 @@ export function renderPartyPanel() {
           <div class="exp-bar-bg" title="EXP ${p.exp || 0}/${p.nextExp || 100}"><div class="exp-fill" style="width:${expPct}%"></div></div>
         </div>
         ${rightCol}
-        <div class="cmd-preview">
+        <div class="cmd-preview ${isThinkingCmd ? 'is-thinking' : ''} ${isRowActing ? 'is-acting' : ''}">
           <span class="cmd-preview-txt" title="${cmdText.replace(/<[^>]+>/g, '')}">${cmdText}</span>
           ${rightActionBtn}
         </div>
@@ -393,13 +412,41 @@ export function syncCommandPopoverUI() {
     stack.classList.toggle('stage-1', stage === 1);
     stack.classList.toggle('stage-2', stage === 2);
   }
+  syncBattleDescBar();
   const titleEl = typeof document !== 'undefined' ? document.getElementById('cmd-stage1-title') : null;
   if (titleEl) {
     titleEl.textContent = CMD_STAGE1_TITLES[rt.currentCommandTab] || '戰鬥指令';
   }
 }
 
+export function setPreviewTarget(targetId) {
+  rt.previewTargetId = targetId || null;
+  syncBattleTargetMarker(0);
+  return rt.previewTargetId;
+}
+
+function _restoreBattleUnitOpacitiesNow() {
+  const restore = (mesh) => {
+    if (!mesh || !mesh.material) return;
+    const mat = mesh.material;
+    if (mat.transparent || mat.opacity < 1 || (mesh.userData._origAlphaTest !== undefined && mat.alphaTest !== mesh.userData._origAlphaTest)) {
+      mat.opacity = 1.0;
+      mat.transparent = false;
+      mat.alphaTest = mesh.userData._origAlphaTest ?? 0.5;
+      mat.depthWrite = true;
+      mat.needsUpdate = true;
+    }
+    if (mesh.userData._origCastShadow !== undefined) {
+      mesh.castShadow = mesh.userData._origCastShadow;
+    }
+  };
+  if (Array.isArray(rt.enemyState)) rt.enemyState.forEach(e => restore(e?.mesh));
+  if (Array.isArray(rt.partyState)) rt.partyState.forEach(p => { restore(p?.mesh); restore(p?.pet?.mesh); });
+}
+
 export function closeCommandPopovers() {
+  rt.previewTargetId = null;
+  _restoreBattleUnitOpacitiesNow();
   if (gameState.ui) {
     gameState.ui.cmdPopoverStage = 0;
     gameState.ui.cmdPendingAction = null;
@@ -412,6 +459,8 @@ export function closeCommandPopovers() {
 }
 
 export function backToCommandStage1() {
+  rt.previewTargetId = null;
+  _restoreBattleUnitOpacitiesNow();
   if (gameState.ui) {
     gameState.ui.cmdPopoverStage = 1;
     gameState.ui.cmdPendingAction = null;
@@ -432,8 +481,15 @@ export function openCommandTargetPicker(pendingAction) {
     gameState.ui.cmdPendingAction = pendingAction;
     gameState.ui.cmdPopoverStage = 2;
   }
+  if (pendingAction.kind === 'item' || pendingAction.kind === 'attack_ally') {
+    rt.previewTargetId = gameState.itemTargetId || rt.partyState[0]?.id || 'p1';
+  } else {
+    rt.previewTargetId = rt.currentTargetId;
+  }
   renderCommandStage2Targets();
   syncCommandPopoverUI();
+  syncBattleTargetMarker(0);
+  if (rt.previewTargetId) syncBattleDescBar('target', rt.previewTargetId);
   return { ok: true, stage: 2, pendingAction };
 }
 
@@ -460,7 +516,7 @@ export function renderCommandStage2Targets() {
       const label = isAllyAoe ? '全體我方' : `全體敵方（${aliveEnemies.length} 名）`;
       const targetId = isAllyAoe ? (pOwner?.id || 'p1') : (aliveEnemies[0]?.id || rt.currentTargetId);
       bodyEl.innerHTML = `
-        <button type="button" class="cmd-target-btn active" data-action="confirmCommandTarget" data-arg="${targetId}">
+        <button type="button" class="cmd-target-btn active" data-desc-kind="target" data-desc-arg="${targetId}" data-action="confirmCommandTarget" data-arg="${targetId}">
           <div class="cmd-target-row-top"><span>${label}</span><span style="color:#80deea;">確認施放</span></div>
           <div class="cmd-target-row-sub"><span>${sk.desc || ''}</span></div>
         </button>
@@ -469,26 +525,20 @@ export function renderCommandStage2Targets() {
     }
 
     if (sk.type === 'heal' || sk.type === 'buff') {
-      bodyEl.innerHTML = partyOpts.map(o => {
-        const hpPct = Math.round((o.unit.hp / Math.max(1, o.unit.maxHp)) * 100);
-        return `
-          <button type="button" class="cmd-target-btn" data-action="confirmCommandTarget" data-arg="${o.id}">
-            <div class="cmd-target-row-top"><span>${o.label}</span><span style="color:#66bb6a;">HP ${formatHpDisplay(o.unit.hp)}/${formatStatDisplay(o.unit.maxHp)}</span></div>
-            <div class="cmd-target-row-sub"><span>HP ${hpPct}% · MP ${formatMpDisplay(o.unit.mp)}/${formatStatDisplay(o.unit.maxMp)}</span><span>確認</span></div>
+      bodyEl.innerHTML = partyOpts.map(o => `
+          <button type="button" class="cmd-target-btn" data-desc-kind="target" data-desc-arg="${o.id}" data-action="confirmCommandTarget" data-arg="${o.id}">
+            <div class="cmd-target-row-top"><span>${o.label}</span><span style="color:#80deea;">確認</span></div>
           </button>
-        `;
-      }).join('');
+        `).join('');
       return;
     }
 
     bodyEl.innerHTML = aliveEnemies.map(e => {
       const prev = getSkillPreviewMeta(sk, e, boostLv);
-      const hpPct = Math.round((e.hp / Math.max(1, e.maxHp)) * 100);
       const badges = `${prev.isWeak ? '<span class="skill-weak-pill">弱點</span>' : ''}${prev.canBreak ? '<span class="skill-break-pill">可破盾</span>' : ''}`;
       return `
-        <button type="button" class="cmd-target-btn ${e.id === rt.currentTargetId ? 'active' : ''}" data-action="confirmCommandTarget" data-arg="${e.id}">
-          <div class="cmd-target-row-top"><span>${e.name}${badges}</span><span style="color:#ffd54f;">盾 ${e.shield}</span></div>
-          <div class="cmd-target-row-sub"><span>HP ${hpPct}%</span><span>${prev.totalHits}段</span></div>
+        <button type="button" class="cmd-target-btn ${e.id === rt.currentTargetId ? 'active' : ''}" data-desc-kind="target" data-desc-arg="${e.id}" data-action="confirmCommandTarget" data-arg="${e.id}">
+          <div class="cmd-target-row-top"><span>${e.name}${badges}</span><span style="color:#ffd54f;">盾 ${e.shield} · ${prev.totalHits}段</span></div>
         </button>
       `;
     }).join('');
@@ -500,12 +550,10 @@ export function renderCommandStage2Targets() {
     if (titleEl) titleEl.textContent = '選擇攻擊敵方目標';
     bodyEl.innerHTML = aliveEnemies.map(e => {
       const prev = baseSk ? getSkillPreviewMeta(baseSk, e, boostLv) : { isWeak: false, canBreak: false, totalHits: 1 + boostLv };
-      const hpPct = Math.round((e.hp / Math.max(1, e.maxHp)) * 100);
       const badges = `${prev.isWeak ? '<span class="skill-weak-pill">弱點</span>' : ''}${prev.canBreak ? '<span class="skill-break-pill">可破盾</span>' : ''}`;
       return `
-        <button type="button" class="cmd-target-btn ${e.id === rt.currentTargetId ? 'active' : ''}" data-action="confirmCommandTarget" data-arg="${e.id}">
-          <div class="cmd-target-row-top"><span>${e.name}${badges}</span><span style="color:#ffd54f;">盾 ${e.shield}</span></div>
-          <div class="cmd-target-row-sub"><span>HP ${hpPct}%</span><span>${1 + boostLv}段普攻</span></div>
+        <button type="button" class="cmd-target-btn ${e.id === rt.currentTargetId ? 'active' : ''}" data-desc-kind="target" data-desc-arg="${e.id}" data-action="confirmCommandTarget" data-arg="${e.id}">
+          <div class="cmd-target-row-top"><span>${e.name}${badges}</span><span style="color:#ffd54f;">盾 ${e.shield} · ${1 + boostLv}段</span></div>
         </button>
       `;
     }).join('');
@@ -518,9 +566,8 @@ export function renderCommandStage2Targets() {
     bodyEl.innerHTML = aliveAllies.map(o => {
       const isConf = ensureStatuses(o.unit).confuse > 0;
       return `
-        <button type="button" class="cmd-target-btn ${isConf ? 'active' : ''}" data-action="confirmCommandTarget" data-arg="${o.id}">
+        <button type="button" class="cmd-target-btn ${isConf ? 'active' : ''}" data-desc-kind="target" data-desc-arg="${o.id}" data-action="confirmCommandTarget" data-arg="${o.id}">
           <div class="cmd-target-row-top"><span>${o.label}</span><span style="color:${isConf ? '#ff8a80' : '#cfd8dc'};">${isConf ? '混亂（可打醒）' : '正常'}</span></div>
-          <div class="cmd-target-row-sub"><span>HP ${formatHpDisplay(o.unit.hp)}/${formatStatDisplay(o.unit.maxHp)}</span><span>保底留 1 HP</span></div>
         </button>
       `;
     }).join('');
@@ -534,9 +581,8 @@ export function renderCommandStage2Targets() {
     bodyEl.innerHTML = partyOpts.map(o => {
       const isRec = o.id === smartId;
       return `
-        <button type="button" class="cmd-target-btn ${isRec ? 'active' : ''}" data-action="confirmCommandTarget" data-arg="${o.id}">
+        <button type="button" class="cmd-target-btn ${isRec ? 'active' : ''}" data-desc-kind="target" data-desc-arg="${o.id}" data-action="confirmCommandTarget" data-arg="${o.id}">
           <div class="cmd-target-row-top"><span>${o.label}</span><span style="color:#80deea;">${isRec ? '建議目標' : ''}</span></div>
-          <div class="cmd-target-row-sub"><span>HP ${formatHpDisplay(o.unit.hp)}/${formatStatDisplay(o.unit.maxHp)}</span><span>MP ${formatMpDisplay(o.unit.mp)}/${formatStatDisplay(o.unit.maxMp)}</span></div>
         </button>
       `;
     }).join('');
@@ -549,9 +595,8 @@ export function renderCommandStage2Targets() {
       const rate = calcCaptureRate(e);
       const disabled = e.isBoss ? 'disabled' : '';
       return `
-        <button type="button" class="cmd-target-btn ${!e.isBoss && e.id === rt.currentTargetId ? 'active' : ''}" ${disabled} data-action="confirmCommandTarget" data-arg="${e.id}">
-          <div class="cmd-target-row-top"><span>${e.name}</span><span style="color:${e.isBoss ? '#ff8a80' : '#ffd54f'};">${e.isBoss ? 'BOSS 不可封印' : `捕獲率 ${rate}%`}</span></div>
-          <div class="cmd-target-row-sub"><span>HP ${Math.round((e.hp / Math.max(1, e.maxHp)) * 100)}%</span><span>盾 ${e.shield}</span></div>
+        <button type="button" class="cmd-target-btn ${!e.isBoss && e.id === rt.currentTargetId ? 'active' : ''}" ${disabled} data-desc-kind="target" data-desc-arg="${e.id}" data-action="confirmCommandTarget" data-arg="${e.id}">
+          <div class="cmd-target-row-top"><span>${e.name}</span><span style="color:${e.isBoss ? '#ff8a80' : '#ffd54f'};">盾 ${e.shield} · ${e.isBoss ? '不可封印' : `${rate}%`}</span></div>
         </button>
       `;
     }).join('');
@@ -692,12 +737,11 @@ export function renderCommandDrawer() {
     const costColor = lowMp ? 'style="color:#ff8a80;"' : '';
     const costLabel = sk.mp > 0 ? `${formatStatDisplay(sk.mp)} MP${lowMp ? '(不足)' : ''}` : '0 MP';
     return `
-      <button class="skill-btn ${isSelected ? 'active' : ''}" data-action="openCommandTargetPickerSkill" data-arg="${sIdx}" data-arg-type="number">
+      <button class="skill-btn ${isSelected ? 'active' : ''}" data-desc-kind="skill" data-desc-arg="${sIdx}" data-action="openCommandTargetPickerSkill" data-arg="${sIdx}" data-arg-type="number">
         <div class="skill-btn-top">
           <span class="skill-title-flex">${getPixelIcon(sk.type)} ${sk.name}${hitsBadge}${weakBadge}${breakBadge}${boostHint}</span>
           <span class="skill-cost" ${costColor}>${costLabel}</span>
         </div>
-        <div class="skill-desc">${sk.desc}</div>
       </button>
     `;
   }).join('');
@@ -734,24 +778,22 @@ export function renderCommandDrawer() {
 
       const actionBtnHTML = isEnemyMode
         ? (baseSk ? `
-            <button class="skill-btn ${isEnemySelected ? 'active' : ''}" data-action="openCommandTargetPickerAttackEnemy">
+            <button class="skill-btn ${isEnemySelected ? 'active' : ''}" data-desc-kind="attack_enemy" data-action="openCommandTargetPickerAttackEnemy">
               <div class="skill-btn-top">
                 <span class="skill-title-flex">${getPixelIcon(baseSk.type || 'sword')} ${baseSk.name}${(() => {
                   const bp = getSkillPreviewMeta(baseSk, targetEnemy, isPetTurn ? 0 : boostLv);
                   return (bp.isWeak ? '<span class="skill-weak-pill">弱點</span>' : '') + (bp.canBreak ? '<span class="skill-break-pill">可破盾</span>' : '');
                 })()}</span>
-                <span class="skill-cost" style="color:#80deea;">${atkHits} 段連擊 · 0 MP</span>
+                <span class="skill-cost" style="color:#80deea;">${atkHits}段 · 0 MP</span>
               </div>
-              <div class="skill-desc">對【${targetEnemy ? targetEnemy.name : '敵方目標'}】發動 ${atkHits} 段物理普攻（隨 Boost Lv.${boostLv} 提升段數）</div>
             </button>
           ` : '')
         : `
-            <button class="skill-btn ${isAllySelected ? 'active' : ''}" data-action="openCommandTargetPickerAttackAlly">
+            <button class="skill-btn ${isAllySelected ? 'active' : ''}" data-desc-kind="attack_ally" data-action="openCommandTargetPickerAttackAlly">
               <div class="skill-btn-top">
                 <span class="skill-title-flex">${getPixelIcon('sword')} 輕擊友軍（打醒混亂）</span>
-                <span class="skill-cost" style="color:#ffd54f;">安全輕擊 · 0 MP</span>
+                <span class="skill-cost" style="color:#ffd54f;">0 MP</span>
               </div>
-              <div class="skill-desc">造成輕微傷害（保底留 1 HP），若目標處於混亂則立即解除！</div>
             </button>
           `;
 
@@ -775,12 +817,11 @@ export function renderCommandDrawer() {
         ? '立刻擺出防禦架勢，本回合敵方攻擊傷害降為原本的 2/3。'
         : '立刻擺出防禦架勢，本回合敵方攻擊傷害降為原本的 2/3，行動時額外回復 +1 BP。';
       guardPane.innerHTML = `
-        <button class="skill-btn ${isGuardSel ? 'active' : ''}" data-action="chooseGuardAction">
+        <button class="skill-btn ${isGuardSel ? 'active' : ''}" data-desc-kind="guard" data-action="chooseGuardAction">
           <div class="skill-btn-top">
             <span class="skill-title-flex">${getPixelIcon('guard')} 防禦姿態</span>
             <span class="skill-cost" style="color:#ffd54f;">${guardRewardTag}</span>
           </div>
-          <div class="skill-desc">${guardDesc}</div>
         </button>
       `;
     }
@@ -808,9 +849,9 @@ export function renderCommandDrawer() {
         ${Object.values(ITEM_CATALOG).map(it => {
           const qty = gameState.inventory[it.id] || 0;
           return `
-            <button class="item-btn ${activeItemId === it.id ? 'active' : ''}" data-action="openCommandTargetPickerItem" data-arg="${it.id}" ${qty <= 0 ? 'disabled' : ''} title="${it.desc}">
+            <button class="item-btn ${activeItemId === it.id ? 'active' : ''}" data-desc-kind="item" data-desc-arg="${it.id}" data-action="openCommandTargetPickerItem" data-arg="${it.id}" ${qty <= 0 ? 'disabled' : ''} title="${it.desc}">
               <span class="skill-title-flex">${getPixelIcon(it.icon)} ${it.name}</span>
-              <span class="item-btn-qty">剩餘 ×${qty}</span>
+              <span class="item-btn-qty">持有 ${qty}</span>
             </button>
           `;
         }).join('')}
@@ -827,12 +868,11 @@ export function renderCommandDrawer() {
 
     sealRow.innerHTML = `
       <div class="item-sec-label" style="width:100%;">🃏 魔物封印卡</div>
-      <button class="skill-btn seal-card-btn ${isSealSelected ? 'active' : ''}" data-action="openCommandTargetPickerSeal" ${gameState.sealCards <= 0 || !hasCatchable ? 'disabled' : ''}>
+      <button class="skill-btn seal-card-btn ${isSealSelected ? 'active' : ''}" data-desc-kind="seal" data-action="openCommandTargetPickerSeal" ${gameState.sealCards <= 0 || !hasCatchable ? 'disabled' : ''}>
         <div class="skill-btn-top">
-          <span class="skill-title-flex">${getPixelIcon('seal')} 投擲精靈盟約封印卡</span>
-          <span class="skill-cost" style="color:#ffd54f;">剩餘 ${gameState.sealCards} 張</span>
+          <span class="skill-title-flex">${getPixelIcon('seal')} 精靈盟約封印卡</span>
+          <span class="skill-cost" style="color:#ffd54f;">${targetEnemy && !targetEnemy.isBoss ? `${calcCaptureRate(targetEnemy)}% · ` : ''}持有 ${gameState.sealCards}</span>
         </div>
-        <div class="skill-desc">${sealRateDesc}</div>
       </button>
     `;
   } else {
@@ -844,6 +884,7 @@ export function renderCommandDrawer() {
 // 任務 4D：統一玩家指令提交入口，委派至 CommandDispatcher（方便未來接入 WebSocket 真人封包）
 export function submitPlayerCommand(playerId, actionRef, payload) {
   CommandDispatcher.submit(playerId, actionRef, payload, 'local');
+  if (actionRef) actionRef.userConfirmed = true;
   if (playerId === 'p1' && !actionRef?.isPet) {
     syncAIPlansForCaptainSeal(true);
   }
@@ -907,10 +948,10 @@ export function chooseSealCardAction() {
 export function getPartyTargetOptions() {
   const opts = [];
   rt.partyState.forEach(p => {
-    const tag = p.hp <= 0 ? ' [💀倒地]' : (hasAnyStatus(p) ? ' [⚠️異常]' : ` (${Math.round((p.hp / p.maxHp) * 100)}%HP)`);
-    opts.push({ id: p.id, unit: p, label: `${p.name.slice(0, 4)}${tag}` });
+    const tag = p.hp <= 0 ? ' [💀倒地]' : (hasAnyStatus(p) ? ' [⚠️異常]' : '');
+    opts.push({ id: p.id, unit: p, label: `${p.name}${tag}` });
     if (p.hasPet && p.pet) {
-      const pTag = p.pet.hp <= 0 ? ' [💀倒地]' : (hasAnyStatus(p.pet) ? ' [⚠️異常]' : ` (${Math.round((p.pet.hp / p.pet.maxHp) * 100)}%HP)`);
+      const pTag = p.pet.hp <= 0 ? ' [💀倒地]' : (hasAnyStatus(p.pet) ? ' [⚠️異常]' : '');
       opts.push({ id: p.pet.id, unit: p.pet, label: `🐾 ${p.pet.name}${pTag}` });
     }
   });
@@ -1024,19 +1065,32 @@ export function clearBoost() {
 
 export function syncBattleTargetMarker(t = 0) {
   const isBattle = typeof gameState !== 'undefined' && gameState.mode === 'BATTLE';
+  const allyPlate = typeof document !== 'undefined' ? document.getElementById('battle-target-nameplate') : null;
   if (!isBattle || !Array.isArray(rt.enemyState)) {
     if (rt.targetGroundRing) rt.targetGroundRing.visible = false;
     if (rt.targetArrowMesh) rt.targetArrowMesh.visible = false;
+    if (allyPlate) allyPlate.classList.remove('visible');
     return null;
   }
-  let target = rt.enemyState.find((e) => e && e.id === rt.currentTargetId && e.hp > 0 && !e.captured);
+  const effectiveId = rt.previewTargetId || rt.currentTargetId;
+  let target = rt.enemyState.find((e) => e && e.id === effectiveId && e.hp > 0 && !e.captured);
+  let isAllyTarget = false;
+  if (!target && rt.previewTargetId && Array.isArray(rt.partyState)) {
+    for (const p of rt.partyState) {
+      if (p && p.id === rt.previewTargetId) { target = p; isAllyTarget = true; break; }
+      if (p && p.hasPet && p.pet && p.pet.id === rt.previewTargetId) { target = p.pet; isAllyTarget = true; break; }
+    }
+  }
   if (!target) {
-    target = rt.enemyState.find((e) => e && e.hp > 0 && !e.captured) || null;
+    target = rt.enemyState.find((e) => e && e.id === rt.currentTargetId && e.hp > 0 && !e.captured)
+      || rt.enemyState.find((e) => e && e.hp > 0 && !e.captured)
+      || null;
     if (target) rt.currentTargetId = target.id;
   }
   if (!target) {
     if (rt.targetGroundRing) rt.targetGroundRing.visible = false;
     if (rt.targetArrowMesh) rt.targetArrowMesh.visible = false;
+    if (allyPlate) allyPlate.classList.remove('visible');
     return null;
   }
   const pos = (target.mesh && target.mesh.position) ? target.mesh.position : target.basePos;
@@ -1044,16 +1098,30 @@ export function syncBattleTargetMarker(t = 0) {
     if (rt.targetGroundRing) {
       rt.targetGroundRing.visible = true;
       rt.targetGroundRing.position.set(pos.x, 0.055, pos.z);
-      const baseS = target.isBoss ? 1.34 : 0.96;
+      const baseS = target.isBoss ? 1.34 : (isAllyTarget ? 0.92 : 0.96);
       const pulse = baseS * (1 + Math.sin(t * 4.2) * 0.055);
       rt.targetGroundRing.scale.set(pulse, pulse, 1);
       rt.targetGroundRing.rotation.z = -t * 0.9;
     }
     if (rt.targetArrowMesh) {
-      rt.targetArrowMesh.visible = true;
-      const h = target.renderScale || target.scale || 1.65;
-      const bob = Math.sin(t * 5.2) * 0.11;
-      rt.targetArrowMesh.position.set(pos.x, h + 0.36 + bob, pos.z);
+      const isEnemyCloseup = !isAllyTarget && !rt.isExecuting && Number(gameState.ui?.cmdPopoverStage) === 2;
+      rt.targetArrowMesh.visible = !isEnemyCloseup;
+      if (!isEnemyCloseup) {
+        const h = target.renderScale || target.scale || (isAllyTarget ? 1.56 : 1.65);
+        const bob = Math.sin(t * 5.2) * 0.11;
+        rt.targetArrowMesh.position.set(pos.x, h + 0.36 + bob, pos.z);
+      }
+    }
+    if (allyPlate) {
+      if (isAllyTarget && !rt.isExecuting && (!rt.battleEntrance || !rt.battleEntrance.active)) {
+        const sp = projectToScreen(new THREE.Vector3(pos.x, -0.15, pos.z));
+        allyPlate.textContent = target.name || '';
+        allyPlate.style.left = `${sp.x}px`;
+        allyPlate.style.top = `${sp.y}px`;
+        allyPlate.classList.add('visible');
+      } else {
+        allyPlate.classList.remove('visible');
+      }
     }
   }
   return target;
@@ -1746,3 +1814,498 @@ export function showBanner(msg) {
   b.style.opacity = 1;
 }
 
+
+// ============================================================================
+// 戰鬥打磨 2/6: 指令階段底部單行說明行（跟隨滑鼠 hover / 觸控 / 鍵盤游標）
+// ============================================================================
+const DESC_ATTR_LABELS = {
+  sword: '劍擊',
+  axe: '戰斧',
+  bow: '弓矢',
+  staff: '法杖',
+  fire: '火屬',
+  water: '水屬',
+  ice: '冰屬',
+  wind: '風屬',
+  earth: '地屬',
+  heal: '回復',
+  buff: '增益',
+  guard: '防禦',
+  seal: '封印',
+  item: '道具'
+};
+
+function _getCurrentActorContext() {
+  const item = rt.selectableQueue?.[rt.currentSelectIdx] || null;
+  const pOwner = item ? rt.partyState?.[item.rowIdx] : null;
+  const isPetTurn = Boolean(item?.actionRef?.isPet);
+  const boostLv = isPetTurn ? 0 : (pOwner?.boostLevel || 0);
+  const targetEnemy = rt.enemyState.find(e => e.id === rt.currentTargetId && e.hp > 0) || rt.enemyState.find(e => e.hp > 0) || null;
+  return { item, pOwner, isPetTurn, boostLv, targetEnemy };
+}
+
+export function getDefaultBattleDesc() {
+  const { item, isPetTurn } = _getCurrentActorContext();
+  const stage = (gameState.ui && Number(gameState.ui.cmdPopoverStage)) || 0;
+  if (stage === 2) {
+    return { badge: '目標', text: '揀選目標：點擊目標或按方向鍵選擇，按 [ESC] 返回' };
+  }
+  if (isPetTurn && item?.unit) {
+    return { badge: '寵物', text: `揀選寵物指令：為【${item.unit.name}】揀選本回合行動` };
+  }
+  if (item?.unit) {
+    return { badge: '指令', text: `揀選玩家指令：為【${item.unit.name}】揀選攻擊、技能、道具或防禦` };
+  }
+  return { badge: '指令', text: '揀選玩家指令' };
+}
+
+export function formatBattleDesc(kind, arg = '') {
+  const { item, isPetTurn, boostLv, targetEnemy } = _getCurrentActorContext();
+
+  if (kind === 'tab') {
+    if (arg === 'attack') {
+      const baseSk = item?.unit?.skills?.find(s => s.id === 's_atk') || item?.unit?.skills?.[0];
+      const attr = DESC_ATTR_LABELS[baseSk?.type] || '物理';
+      return { badge: '攻擊', text: `普通攻擊・${attr}・單體（${1 + boostLv} 段連擊）`, meta: 'MP 0' };
+    }
+    if (arg === 'skill') {
+      return { badge: '技能', text: '技能・消耗 MP 施放職業或魔物專屬招式', meta: '' };
+    }
+    if (arg === 'item') {
+      return { badge: '道具', text: '道具與封印・使用補給品回復或投擲封印卡', meta: `封印卡 ${gameState.sealCards}` };
+    }
+    if (arg === 'guard') {
+      return {
+        badge: '防禦',
+        text: isPetTurn
+          ? '防禦姿態・本回合承受傷害減為 2/3'
+          : '防禦姿態・本回合承受傷害減為 2/3，並額外回復 +1 BP',
+        meta: isPetTurn ? 'MP 0' : '+1 BP · MP 0'
+      };
+    }
+  }
+
+  if (kind === 'attack_enemy') {
+    const baseSk = item?.unit?.skills?.find(s => s.id === 's_atk') || item?.unit?.skills?.[0];
+    const attr = DESC_ATTR_LABELS[baseSk?.type] || '物理';
+    return {
+      badge: '攻擊',
+      text: `普通攻擊・${attr}・單體（對 ${targetEnemy?.name || '敵方'} 發動 ${1 + boostLv} 段攻擊）`,
+      meta: `${1 + boostLv}段 · MP 0`
+    };
+  }
+
+  if (kind === 'attack_ally') {
+    return {
+      badge: '攻擊',
+      text: '輕擊友軍・我方單體（輕微傷害保底留 1 HP，可解除混亂狀態）',
+      meta: 'MP 0'
+    };
+  }
+
+  if (kind === 'skill') {
+    const sk = item?.unit?.skills?.[Number(arg)];
+    if (sk) {
+      const attr = DESC_ATTR_LABELS[sk.type] || '物理';
+      const isAoe = Boolean(sk.aoe || sk.target === 'all_enemies');
+      const isSupport = sk.type === 'heal' || sk.type === 'buff';
+      const scope = isAoe ? (isSupport ? '我方全體' : '全體') : (isSupport ? '我方單體' : '單體');
+      const effectTag = isSupport ? attr : `${attr}傷害`;
+      const hitsPart = (!isSupport && (sk.hits || 1) > 1) ? `・${sk.hits}段` : '';
+      const descPart = sk.desc ? `（${sk.desc}）` : '';
+      return {
+        badge: '技能',
+        text: `${sk.name}：${effectTag}・${scope}${hitsPart}${descPart}`,
+        meta: `MP ${sk.mp || 0}`
+      };
+    }
+  }
+
+  if (kind === 'item') {
+    const it = ITEM_CATALOG[arg];
+    if (it) {
+      const qty = gameState.inventory?.[it.id] || 0;
+      return { badge: '道具', text: `${it.name}：${it.desc}`, meta: `持有 ${qty}` };
+    }
+  }
+
+  if (kind === 'seal') {
+    const cards = gameState.sealCards || 0;
+    if (targetEnemy && !targetEnemy.isBoss) {
+      const rate = calcCaptureRate(targetEnemy);
+      return {
+        badge: '封印',
+        text: `精靈盟約封印卡：對 ${targetEnemy.name} 投擲・目前封印率 ${rate}%`,
+        meta: `持有 ${cards}`
+      };
+    }
+    const hasCatchable = rt.enemyState.some(e => e.hp > 0 && !e.isBoss);
+    return {
+      badge: '封印',
+      text: hasCatchable
+        ? '精靈盟約封印卡：BOSS 不可封印（點擊自動鎖定可捕獲小怪）'
+        : '精靈盟約封印卡：場上已無可封印目標',
+      meta: `持有 ${cards}`
+    };
+  }
+
+  if (kind === 'guard') {
+    return {
+      badge: '防禦',
+      text: isPetTurn
+        ? '防禦姿態：本回合承受傷害減為 2/3'
+        : '防禦姿態：本回合承受傷害減為 2/3，行動時額外回復 +1 BP',
+      meta: isPetTurn ? 'MP 0' : '+1 BP · MP 0'
+    };
+  }
+
+  if (kind === 'boost') {
+    const lv = Number(arg) || 0;
+    const mult = (1 + lv * (GAME_RULES.combat?.boostStepMult || 0.35)).toFixed(2);
+    return {
+      badge: 'BP',
+      text: lv === 0
+        ? 'Boost Lv.0：不消耗 BP，標準威力與段數'
+        : `Boost Lv.${lv}：消耗 ${lv} BP，普攻 +${lv} 段、技能威力 ×${mult}`,
+      meta: `BP ${lv}`
+    };
+  }
+
+  if (kind === 'order') {
+    const orderMap = {
+      focusWeakest: ['號令', '全員集火破盾：指令 AI 隊友集中攻擊護盾最低的目標', ''],
+      rerollAI: ['號令', 'AI 重新思考：依目前戰況重新規劃 AI 隊友本回合行動', ''],
+      toggleSpeed: ['號令', `演出速度：切換戰鬥動畫播放倍速`, `${rt.speedMult || 1}x`],
+      maxBoost: ['號令', '全員 BOOST：將可強化隊員的 Boost 拉至目前可用上限', ''],
+      escape: ['撤退', '撤退回地圖：立即脫離戰鬥返回大地圖（保留血魔與已捕獲寵物）', '必定成功'],
+      retry: ['號令', '重試本戰：重新開始本場戰鬥並重置回合狀態', '']
+    };
+    const hit = orderMap[arg];
+    if (hit) return { badge: hit[0], text: hit[1], meta: hit[2] };
+  }
+
+  if (kind === 'start_turn') {
+    return { badge: '開戰', text: '攻擊開始：確認本回合所有指令並依敏捷順序執行行動', meta: '' };
+  }
+
+  if (kind === 'target') {
+    const pending = gameState.ui?.cmdPendingAction;
+    const enemy = rt.enemyState.find(e => e.id === arg && e.hp > 0);
+    if (enemy) {
+      const hpPct = Math.round((enemy.hp / Math.max(1, enemy.maxHp)) * 100);
+      const weakLabels = (enemy.weaknesses || []).map(w => DESC_ATTR_LABELS[w] || w);
+      const weakTxt = weakLabels.length > 0 ? `弱點：${weakLabels.join('／')}` : '弱點：無';
+      if (pending?.kind === 'seal') {
+        const rateTxt = enemy.isBoss ? 'BOSS 不可封印' : `封印率 ${calcCaptureRate(enemy)}%`;
+        return { badge: '目標', text: `${enemy.name}・${weakTxt}・護盾 ${enemy.shield}`, meta: rateTxt };
+      }
+      return { badge: '目標', text: `${enemy.name}・${weakTxt}・HP ${hpPct}%`, meta: `盾 ${enemy.shield}` };
+    }
+    const ally = getPartyTargetOptions().find(o => o.id === arg);
+    if (ally?.unit) {
+      if (pending?.kind === 'item') {
+        const it = ITEM_CATALOG[pending.itemId];
+        const qty = gameState.inventory?.[pending.itemId] || 0;
+        const itemDesc = it ? `使用【${it.name}】${it.desc ? `（${it.desc}）` : ''}` : '使用道具';
+        return { badge: '目標', text: `對象：${ally.label}・${itemDesc}`, meta: `持有 ${qty}` };
+      }
+      if (pending?.kind === 'attack_ally') {
+        return { badge: '目標', text: `對象：${ally.label}・輕擊喚醒（解除混亂狀態）`, meta: '' };
+      }
+      if (pending?.kind === 'skill') {
+        const sk = item?.unit?.skills?.[pending.skillIdx];
+        const skPart = sk ? `施放【${sk.name}】${sk.desc ? `（${sk.desc}）` : ''}` : '施放支援技能';
+        return { badge: '目標', text: `對象：${ally.label}・${skPart}`, meta: '' };
+      }
+      return { badge: '目標', text: `對象：${ally.label}`, meta: '' };
+    }
+  }
+
+  return { ...getDefaultBattleDesc(), meta: '' };
+}
+
+// 戰鬥打磨 5d：底部說明行超寬自動跑馬燈（停留 1s → 勻速捲動至尾 → 停留 1s → 回開頭循環；不超寬靜止）
+const _descMarquee = {
+  rafId: null,
+  lastText: '',
+  lastMeta: '',
+  startTime: 0,
+  overflowPx: 0,
+  offsetX: 0,
+  active: false,
+  phase: 'idle',
+  resizeBound: false
+};
+
+export function stopBattleDescMarquee() {
+  if (_descMarquee.rafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(_descMarquee.rafId);
+  }
+  _descMarquee.rafId = null;
+  _descMarquee.active = false;
+  _descMarquee.overflowPx = 0;
+  _descMarquee.offsetX = 0;
+  _descMarquee.phase = 'idle';
+  if (typeof document !== 'undefined') {
+    const textEl = document.getElementById('battle-desc-text');
+    if (textEl) textEl.style.transform = 'translateX(0px)';
+  }
+}
+
+export function refreshBattleDescMarquee(forceReset = false) {
+  if (typeof document === 'undefined') return _descMarquee;
+  const bar = document.getElementById('battle-desc-bar');
+  const viewportEl = document.getElementById('battle-desc-viewport');
+  const textEl = document.getElementById('battle-desc-text');
+  if (!bar || !viewportEl || !textEl || !bar.classList.contains('visible')) {
+    stopBattleDescMarquee();
+    return _descMarquee;
+  }
+
+  if (forceReset) stopBattleDescMarquee();
+
+  const overflow = Math.ceil(textEl.scrollWidth - viewportEl.clientWidth);
+  if (overflow <= 2) {
+    stopBattleDescMarquee();
+    return _descMarquee;
+  }
+
+  const cfg = (GAME_RULES && GAME_RULES.battleDescMarquee) || {};
+  const speed = Math.max(20, Number(cfg.speedPxPerSec) || 50);
+  const pauseStart = Math.max(200, Number(cfg.pauseStartMs) || 1000);
+  const pauseEnd = Math.max(200, Number(cfg.pauseEndMs) || 1000);
+  const scrollMs = (overflow / speed) * 1000;
+  const totalMs = pauseStart + scrollMs + pauseEnd;
+
+  _descMarquee.overflowPx = overflow;
+  _descMarquee.active = true;
+  _descMarquee.startTime = performance.now();
+  _descMarquee.phase = 'pause_start';
+  _descMarquee.offsetX = 0;
+  textEl.style.transform = 'translateX(0px)';
+
+  if (_descMarquee.rafId !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(_descMarquee.rafId);
+  }
+
+  const step = (now) => {
+    if (!_descMarquee.active || !bar.classList.contains('visible')) {
+      stopBattleDescMarquee();
+      return;
+    }
+    const elapsed = (now - _descMarquee.startTime) % totalMs;
+    let x = 0;
+    if (elapsed < pauseStart) {
+      _descMarquee.phase = 'pause_start';
+      x = 0;
+    } else if (elapsed < pauseStart + scrollMs) {
+      _descMarquee.phase = 'scroll';
+      x = -overflow * ((elapsed - pauseStart) / scrollMs);
+    } else {
+      _descMarquee.phase = 'pause_end';
+      x = -overflow;
+    }
+    _descMarquee.offsetX = x;
+    textEl.style.transform = `translateX(${x.toFixed(1)}px)`;
+    _descMarquee.rafId = requestAnimationFrame(step);
+  };
+
+  if (typeof requestAnimationFrame === 'function') {
+    _descMarquee.rafId = requestAnimationFrame(step);
+  }
+  return _descMarquee;
+}
+
+export function getBattleDescMarqueeState() {
+  return {
+    active: _descMarquee.active,
+    phase: _descMarquee.phase,
+    overflowPx: _descMarquee.overflowPx,
+    offsetX: Number(_descMarquee.offsetX.toFixed(1))
+  };
+}
+
+export function setBattleDescBar(descObj) {
+  if (typeof document === 'undefined') return '';
+  const bar = document.getElementById('battle-desc-bar');
+  const badgeEl = document.getElementById('battle-desc-badge');
+  const textEl = document.getElementById('battle-desc-text');
+  const metaEl = document.getElementById('battle-desc-meta');
+  if (!bar || !textEl) return '';
+
+  const inBattle = gameState.mode === 'BATTLE';
+  const entranceActive = Boolean(rt.battleEntrance && rt.battleEntrance.active);
+  const settlementActive = Boolean(rt.battleSettlement && rt.battleSettlement.active);
+  const shouldShow = inBattle && !rt.isExecuting && !entranceActive && !settlementActive;
+
+  const wasVisible = bar.classList.contains('visible');
+  bar.classList.toggle('visible', shouldShow);
+  bar.classList.toggle('is-executing', Boolean(rt.isExecuting));
+
+  const resolved = descObj || getDefaultBattleDesc();
+  const nextText = resolved.text || '';
+  const nextMeta = resolved.meta || '';
+  const changed = (nextText !== _descMarquee.lastText) || (nextMeta !== _descMarquee.lastMeta) || (shouldShow && !wasVisible);
+
+  if (badgeEl) badgeEl.textContent = resolved.badge || '說明';
+  textEl.textContent = nextText;
+  if (metaEl) {
+    metaEl.textContent = nextMeta;
+    metaEl.style.display = nextMeta ? 'inline-flex' : 'none';
+  }
+  _descMarquee.lastText = nextText;
+  _descMarquee.lastMeta = nextMeta;
+
+  if (!shouldShow) {
+    stopBattleDescMarquee();
+  } else if (changed) {
+    refreshBattleDescMarquee(true);
+  }
+  if (!_descMarquee.resizeBound && typeof window !== 'undefined') {
+    _descMarquee.resizeBound = true;
+    window.addEventListener('resize', () => {
+      if (bar.classList.contains('visible')) refreshBattleDescMarquee(true);
+    });
+  }
+  return textEl.textContent;
+}
+
+export function syncBattleDescBar(kind = null, arg = '') {
+  if (kind) {
+    return setBattleDescBar(formatBattleDesc(kind, arg));
+  }
+  return setBattleDescBar(getDefaultBattleDesc());
+}
+
+export function getBattleDescText() {
+  if (typeof document === 'undefined') return '';
+  return document.getElementById('battle-desc-text')?.textContent || '';
+}
+
+let _battleDescBound = false;
+export function initBattleDescBar() {
+  if (_battleDescBound || typeof document === 'undefined') return;
+  _battleDescBound = true;
+
+  const updateFromEl = (el) => {
+    if (gameState.mode !== 'BATTLE' || rt.isExecuting) return;
+    const target = el && typeof el.closest === 'function' ? el.closest('[data-desc-kind]') : null;
+    if (target) {
+      syncBattleDescBar(target.dataset.descKind, target.dataset.descArg || '');
+      if (target.dataset.descKind === 'target' && target.dataset.descArg) {
+        setPreviewTarget(target.dataset.descArg);
+      }
+    }
+  };
+
+  // 滑鼠 hover、觸控按下、鍵盤 focus 同步更新說明行
+  document.addEventListener('mouseover', (ev) => updateFromEl(ev.target));
+  document.addEventListener('pointerdown', (ev) => updateFromEl(ev.target), true);
+  document.addEventListener('focusin', (ev) => updateFromEl(ev.target));
+
+  document.addEventListener('mouseout', (ev) => {
+    if (gameState.mode !== 'BATTLE' || rt.isExecuting) return;
+    const fromBtn = ev.target && typeof ev.target.closest === 'function' ? ev.target.closest('[data-desc-kind]') : null;
+    const toBtn = ev.relatedTarget && typeof ev.relatedTarget.closest === 'function' ? ev.relatedTarget.closest('[data-desc-kind]') : null;
+    if (fromBtn && !toBtn) {
+      syncBattleDescBar();
+    }
+  });
+
+  // 戰鬥打磨 5b：戰鬥鍵盤控制（W/S 上下選、A/D 左右切分頁或目標、E 切 Boost、Space/Enter 確認；僅於戰鬥生效且避開輸入法/表單）
+  window.addEventListener('keydown', (ev) => {
+    if (gameState.mode !== 'BATTLE' || rt.isExecuting) return;
+    if (rt.battleEntrance?.active || rt.battleSettlement?.active) return;
+    if (ev.isComposing || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    const ae = document.activeElement;
+    if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable)) return;
+
+    const code = ev.code || '';
+    const key = ev.key || '';
+    const isUp = code === 'KeyW' || key === 'ArrowUp';
+    const isDown = code === 'KeyS' || key === 'ArrowDown';
+    const isLeft = code === 'KeyA' || key === 'ArrowLeft';
+    const isRight = code === 'KeyD' || key === 'ArrowRight';
+    const isConfirm = code === 'Space' || key === ' ' || key === 'Enter';
+    const isBoost = code === 'KeyE';
+
+    if (!isUp && !isDown && !isLeft && !isRight && !isConfirm && !isBoost) return;
+
+    const stage = (gameState.ui && Number(gameState.ui.cmdPopoverStage)) || 0;
+    const ordersOpen = Boolean(gameState.ui && gameState.ui.battleOrdersOpen);
+
+    // E 鍵：循環切換 BP Boost 檔位 (0 -> 1 -> 2 -> 3 -> 0)
+    if (isBoost) {
+      const item = rt.selectableQueue?.[rt.currentSelectIdx];
+      if (!item || item.actionRef?.isPet) return;
+      const p = rt.partyState[item.rowIdx];
+      if (!p) return;
+      const maxLv = Math.min(p.bp || 0, GAME_RULES.combat?.maxBoostLevel || 3);
+      if (maxLv <= 0) return;
+      ev.preventDefault();
+      const nextLv = ((p.boostLevel || 0) + 1) % (maxLv + 1);
+      setBoostLevel(nextLv);
+      syncBattleDescBar('boost', String(nextLv));
+      return;
+    }
+
+    // A / D：於 Stage 0 或 Stage 1 左右切換指令分頁（攻擊/技能/道具/防禦）
+    if ((isLeft || isRight) && !ordersOpen && stage !== 2) {
+      const tabBtns = Array.from(document.querySelectorAll('#cmd-tabs .cmd-tab-btn:not(:disabled)')).filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+      if (tabBtns.length === 0) return;
+      ev.preventDefault();
+      const activeIdx = tabBtns.findIndex(b => b === document.activeElement || b.dataset.arg === rt.currentCommandTab);
+      const delta = isRight ? 1 : -1;
+      const nextIdx = activeIdx === -1 ? 0 : (activeIdx + delta + tabBtns.length) % tabBtns.length;
+      const nextTab = tabBtns[nextIdx];
+      if (stage === 1 && nextTab.dataset.arg) {
+        switchCommandTab(nextTab.dataset.arg);
+      }
+      nextTab.focus({ preventScroll: true });
+      updateFromEl(nextTab);
+      return;
+    }
+
+    let scopeSel = '#cmd-tabs [data-desc-kind]:not(:disabled)';
+    if (ordersOpen) {
+      scopeSel = '#battle-orders-menu [data-desc-kind]:not(:disabled)';
+    } else if (stage === 2) {
+      scopeSel = '#cmd-stage2-body [data-desc-kind]:not(:disabled)';
+    } else if (stage === 1) {
+      scopeSel = '#cmd-stage1-popover [data-desc-kind]:not(:disabled)';
+    }
+
+    const candidates = Array.from(document.querySelectorAll(scopeSel)).filter((el) => {
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    });
+    if (candidates.length === 0) return;
+
+    // Space / Enter：確認當前游標按鈕
+    if (isConfirm) {
+      ev.preventDefault();
+      const focused = candidates.includes(document.activeElement)
+        ? document.activeElement
+        : (candidates.find(c => c.classList.contains('active')) || candidates[0]);
+      if (focused) focused.click();
+      return;
+    }
+
+    // W / S（以及 Stage 2 的 A / D）：上下移動游標並即時同步說明行與目標光圈名牌
+    ev.preventDefault();
+    let curIdx = candidates.indexOf(document.activeElement);
+    if (curIdx === -1) curIdx = candidates.findIndex(c => c.classList.contains('active'));
+    const delta = (isDown || isRight) ? 1 : -1;
+    const nextIdx = curIdx === -1 ? 0 : (curIdx + delta + candidates.length) % candidates.length;
+    const nextEl = candidates[nextIdx];
+    if (stage === 2) {
+      candidates.forEach(c => c.classList.remove('active'));
+      nextEl.classList.add('active');
+    }
+    nextEl.focus({ preventScroll: true });
+    updateFromEl(nextEl);
+  });
+}

@@ -44,32 +44,42 @@ export function getShortEnemyLabel(targetId) {
   if (!targetId || !Array.isArray(rt.enemyState)) return '';
   const e = rt.enemyState.find(en => en && en.id === targetId);
   if (!e || !e.name) return '';
-  const clean = e.name.replace(/\s*\(BOSS\)/g, '').replace(/法老侍從・|法老護衛・|荒漠狂暴|遺跡暗黑|遺跡武裝|劇毒|古代|暗影/g, '').trim();
-  return clean.slice(0, 5) || e.name.slice(0, 4);
+  const trailingMatch = e.name.match(/\s+([A-Z])$/);
+  const suffix = e.letterSuffix || (trailingMatch ? trailingMatch[1] : '');
+  const rawBase = (e.baseName || e.name)
+    .replace(/\s+[A-Z]$/, '')
+    .replace(/\s*\(BOSS\)/g, '')
+    .replace(/法老侍從・|法老護衛・|荒漠狂暴|遺跡暗黑|遺跡武裝|劇毒|古代|暗影/g, '')
+    .trim();
+  const shortBase = rawBase.slice(0, 5) || e.name.replace(/\s+[A-Z]$/, '').slice(0, 4);
+  return suffix ? `${shortBase} ${suffix}` : shortBase;
 }
 
 export function formatActionPreview(act) {
   if (!act || !act.skill) return '-';
   const sk = act.skill;
   if (sk.isGuard || sk.type === 'guard' || sk.type === 'buff') return sk.name;
-  if (sk.type === 'heal') return `${sk.name}→全隊`;
+  if (sk.type === 'heal') return `${sk.name} → 全隊`;
   if (sk.isItem) {
+    const itemName = String(sk.name || '').replace(/^道具[:：]\s*/, '');
     const ally = typeof hooks.findPartyUnitById === 'function' ? hooks.findPartyUnitById(act.allyTargetId) : null;
     const allyLabel = ally && ally.name ? ally.name.slice(0, 3) : '隊友';
-    return `${sk.name}→${allyLabel}`;
+    return `道具・${itemName} → ${allyLabel}`;
   }
   if (sk.isSeal) {
     const enLabel = getShortEnemyLabel(act.targetId);
-    return enLabel ? `封印卡→${enLabel}` : sk.name;
+    return enLabel ? `封印卡 → ${enLabel}` : sk.name;
   }
   if (sk.isAllyAttack) {
     const ally = typeof hooks.findPartyUnitById === 'function' ? hooks.findPartyUnitById(act.allyTargetId) : null;
     const allyLabel = ally && ally.name ? ally.name.slice(0, 3) : '隊友';
-    return `拍醒→${allyLabel}`;
+    return `拍醒 → ${allyLabel}`;
   }
-  if (sk.aoe) return `${sk.name}→全體`;
+  if (sk.aoe) return `${sk.name} → 全體`;
   const enLabel = getShortEnemyLabel(act.targetId);
-  return enLabel ? `${sk.name}→${enLabel}` : sk.name;
+  const isBasicAtk = sk.id === 's_atk' || sk.name === '普通攻擊';
+  const label = isBasicAtk ? '攻擊' : sk.name;
+  return enLabel ? `${label} → ${enLabel}` : label;
 }
 export function formatAIBark(profile, key, vars = {}) {
   const barks = (profile && profile.barks) || {};

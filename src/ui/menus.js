@@ -1118,6 +1118,8 @@ export function ensureGameSettings() {
   }
   if (typeof gameState.settings.soundEnabled !== 'boolean') gameState.settings.soundEnabled = true;
   if (typeof gameState.settings.vfxEnabled !== 'boolean') gameState.settings.vfxEnabled = true;
+  if (typeof gameState.settings.battleCameraEnabled !== 'boolean') gameState.settings.battleCameraEnabled = true;
+  if (typeof gameState.settings.reducedMotion !== 'boolean') gameState.settings.reducedMotion = false;
   return gameState.settings;
 }
 
@@ -1292,6 +1294,20 @@ export function renderSettingsModal() {
             <span class="settings-row-desc">開戰時敵我步入戰鬥舞台演出（關閉可直接入陣；演出中點擊或按鍵可跳過）</span>
           </div>
           <button type="button" class="settings-toggle-btn ${s.battleEntranceEnabled !== false ? 'on' : 'off'}" id="btn-settings-entrance" data-action="toggleBattleEntranceEnabled">${s.battleEntranceEnabled !== false ? '已開啟' : '已關閉'}</button>
+        </div>
+        <div class="settings-row">
+          <div class="settings-row-info">
+            <span class="settings-row-title">戰鬥鏡頭效果</span>
+            <span class="settings-row-desc">揀指令輕推近角色與選目標跟移（關閉則固定基準鏡頭，保留光圈與名牌）</span>
+          </div>
+          <button type="button" class="settings-toggle-btn ${s.battleCameraEnabled !== false ? 'on' : 'off'}" id="btn-settings-battle-cam" data-action="toggleBattleCameraEnabled">${s.battleCameraEnabled !== false ? '已開啟' : '已關閉'}</button>
+        </div>
+        <div class="settings-row">
+          <div class="settings-row-info">
+            <span class="settings-row-title">減少動態效果</span>
+            <span class="settings-row-desc">遇敵改為直接黑屏切入（關閉漩渦），入場鏡頭固定中央，保留敵人報名</span>
+          </div>
+          <button type="button" class="settings-toggle-btn ${s.reducedMotion ? 'on' : 'off'}" id="btn-settings-reduced-motion" data-action="toggleReducedMotionEnabled">${s.reducedMotion ? '已開啟' : '已關閉'}</button>
         </div>
         <div class="settings-row">
           <div class="settings-row-info">
@@ -2865,6 +2881,38 @@ export function toggleBattleEntranceEnabled() {
   setBattleEntranceEnabled(next);
   soundFX.play('ui');
   showBanner(next ? '🎬 已開啟戰鬥入場演出（開戰時可點擊或按鍵跳過）' : '⚡ 已關閉戰鬥入場演出（開戰立即入陣）');
+  return next;
+}
+
+export function setBattleCameraEnabled(flag) {
+  const s = ensureGameSettings();
+  s.battleCameraEnabled = Boolean(flag);
+  if (typeof renderSettingsModal === 'function') renderSettingsModal();
+  return s.battleCameraEnabled;
+}
+
+export function toggleBattleCameraEnabled() {
+  const s = ensureGameSettings();
+  const next = s.battleCameraEnabled === false;
+  setBattleCameraEnabled(next);
+  soundFX.play('ui');
+  showBanner(next ? '🎥 已開啟戰鬥鏡頭效果（揀指令推近與選目標跟移）' : '🎥 已關閉戰鬥鏡頭效果（固定基準鏡頭）');
+  return next;
+}
+
+export function setReducedMotionEnabled(flag) {
+  const s = ensureGameSettings();
+  s.reducedMotion = Boolean(flag);
+  if (typeof renderSettingsModal === 'function') renderSettingsModal();
+  return s.reducedMotion;
+}
+
+export function toggleReducedMotionEnabled() {
+  const s = ensureGameSettings();
+  const next = !s.reducedMotion;
+  setReducedMotionEnabled(next);
+  soundFX.play('ui');
+  showBanner(next ? '🫧 已開啟減少動態效果（遇敵黑屏直入、入場鏡頭固定中央）' : '🌀 已關閉減少動態效果（恢復漩渦過場與入場運鏡）');
   return next;
 }
 

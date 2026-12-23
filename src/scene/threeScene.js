@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { hooks } from '../core/hooks.js';
+import { GAME_RULES } from '../data/rules.js';
 import { SHARED_PERSISTENT_TEXTURES, gameState, qualityState, rt } from '../core/state.js';
 import { PixelVFXEngine, createSoftGlowSprite } from './sprites.js';
 
@@ -86,6 +87,223 @@ export const BATTLE_STAGE_CONFIG = {
   heroScale: BATTLE_HERO_SCALE, petScale: BATTLE_PET_SCALE,
   baseCamPos: BASE_CAM_POS, targetCamLook: TARGET_CAM_LOOK
 };
+
+// 戰鬥打磨 5/6：揀指令輕推近（8-12%）＋選目標跟移（6 敵／直屏自動縮減防出框）
+export function computeBattleCameraPose() {
+  const basePos = getBattleBaseCamPos();
+  const baseLook = TARGET_CAM_LOOK.clone();
+  const cfg = (GAME_RULES && GAME_RULES.battleCamera) || {};
+  const enabled = !gameState.settings || gameState.settings.battleCameraEnabled !== false;
+
+  if (gameState.mode !== 'BATTLE' || !enabled || rt.isExecuting) {
+    return { mode: 'base', pos: basePos, look: baseLook };
+  }
+
+  const aspect = (typeof window !== 'undefined' && window.innerHeight > 0)
+    ? (window.innerWidth / window.innerHeight)
+    : (16 / 9);
+  const aliveEnemies = Array.isArray(rt.enemyState)
+    ? rt.enemyState.filter(e => e && e.hp > 0 && !e.captured)
+    : [];
+  const isCrowd = aliveEnemies.length >= (cfg.crowdEnemyThreshold ?? 5);
+  const isPortrait = aspect < 0.75;
+  const zoomScale = (isCrowd ? (cfg.crowdZoomScale ?? 0.45) : 1) * (isPortrait ? (cfg.portraitZoomScale ?? 0.55) : 1);
+  const panScale = (isCrowd ? (cfg.crowdPanScale ?? 0.50) : 1) * (isPortrait ? (cfg.portraitPanScale ?? 0.55) : 1);
+
+  const stage = (gameState.ui && Number(gameState.ui.cmdPopoverStage)) || 0;
+  if (stage === 2) {
+    const targetId = rt.previewTargetId || rt.currentTargetId;
+    const enemyTarget = aliveEnemies.find(e => e.id === targetId) || null;
+    let allyTarget = null;
+    if (!enemyTarget && Array.isArray(rt.partyState)) {
+      for (const p of rt.partyState) {
+        if (p && p.id === targetId) { allyTarget = p; break; }
+        if (p && p.hasPet && p.pet && p.pet.id === targetId) { allyTarget = p.pet; break; }
+      }
+    }
+
+    if (enemyTarget) {
+      const tPos = (enemyTarget.mesh && enemyTarget.mesh.position)
+        ? enemyTarget.mesh.position
+        : (enemyTarget.basePos || null);
+      if (tPos) {
+        // 戰鬥打磨 5c：敵方選目標 250% 特寫（獨立參數不受 crowd/portrait 縮減，以全身約佔畫面六成構圖並為 Boss 封頂）
+        const fovDeg = getBattleCameraFov(aspect);
+        const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(fovDeg * 0.5));
+        const twoTan = Math.max(0.1, 2 * tanHalfFov);
+        const unitH = Math.max(1.45, Number(enemyTarget.renderScale || enemyTarget.scale || 1.65));
+        const fillRatio = cfg.targetCloseupFillRatio ?? 0.56;
+        const elevRatio = cfg.targetCloseupElevRatio ?? 0.22;
+
+        let viewH;
+        if (isPortrait) {
+          const wFactor = cfg.targetCloseupPortraitWidthFactor ?? 2.05;
+          viewH = Math.max(unitH / fillRatio, (unitH * wFactor) / Math.max(0.35, aspect));
+        } else {
+          viewH = unitH / fillRatio;
+        }
+        const dist = THREE.MathUtils.clamp(viewH / twoTan, 4.2, 24.0);
+        const viewW = dist * twoTan * aspect;
+        const centerY = unitH * 0.50;
+
+        const look = new THREE.Vector3(tPos.x, centerY, tPos.z);
+        if (isPortrait) {
+          look.y += viewH * (cfg.targetCloseupPortraitLookOffsetY ?? -0.14);
+        } else {
+          look.x += viewW * (cfg.targetCloseupDesktopLookOffsetX ?? 0.16);
+          look.y += viewH * (cfg.targetCloseupDesktopLookOffsetY ?? -0.04);
+        }
+
+        const pos = new THREE.Vector3(
+          look.x + (basePos.x - baseLook.x) * 0.08,
+          Math.max(1.65, look.y + dist * elevRatio),
+          tPos.z + dist
+        );
+        return { mode: 'target_closeup', pos, look, targetId: enemyTarget.id, isCrowd, isPortrait, closeupDist: dist };
+      }
+    }
+
+    if (allyTarget) {
+      // 友方目標維持 5b 輕跟移鏡頭，不做 250% 特寫
+      const tPos = (allyTarget.mesh && allyTarget.mesh.position)
+        ? allyTarget.mesh.position
+        : (allyTarget.basePos || null);
+      if (tPos) {
+        const zoom = (cfg.targetZoomRatio ?? 0.16) * zoomScale;
+        const dx = tPos.x - baseLook.x;
+        const dz = tPos.z - baseLook.z;
+        const pos = basePos.clone().lerp(baseLook, zoom);
+        pos.x += dx * (cfg.targetPosBiasX ?? 0.32) * panScale;
+        pos.z += dz * (cfg.targetPosBiasZ ?? 0.16) * panScale;
+        const look = baseLook.clone();
+        look.x += dx * (cfg.targetLookBiasX ?? 0.38) * panScale;
+        look.z += dz * (cfg.targetLookBiasZ ?? 0.20) * panScale;
+        if (isPortrait) {
+          look.y += (cfg.portraitTargetLookOffsetY ?? -11.5);
+        }
+        return { mode: 'target', pos, look, targetId: allyTarget.id, isCrowd, isPortrait };
+      }
+    }
+  }
+
+  const item = Array.isArray(rt.selectableQueue) ? rt.selectableQueue[rt.currentSelectIdx] : null;
+  const actor = (item && item.unit) || (Array.isArray(rt.partyState) ? rt.partyState[0] : null);
+  const aPos = (actor && actor.mesh && actor.mesh.position)
+    ? actor.mesh.position
+    : (actor && actor.basePos ? actor.basePos : null);
+  if (aPos) {
+    const zoom = (cfg.commandZoomRatio ?? 0.10) * zoomScale;
+    const dx = aPos.x - baseLook.x;
+    const dz = aPos.z - baseLook.z;
+    const pos = basePos.clone().lerp(baseLook, zoom);
+    pos.x += dx * (cfg.commandPosBiasX ?? 0.18) * panScale;
+    pos.z += dz * (cfg.commandPosBiasZ ?? 0.10) * panScale;
+    const look = baseLook.clone();
+    look.x += dx * (cfg.commandLookBiasX ?? 0.22) * panScale;
+    look.z += dz * (cfg.commandLookBiasZ ?? 0.12) * panScale;
+    return { mode: 'command', pos, look, actorId: actor.id, isCrowd, isPortrait };
+  }
+
+  return { mode: 'base', pos: basePos, look: baseLook, isCrowd, isPortrait };
+}
+
+// 戰鬥打磨 6b：誇張化三段入場 Pan 運鏡（黑屏淡出微 Zoom-out → 我方大特寫 → 非線性橫掃敵方 → 拉遠緩停回中央）
+export function computeBattleEntranceCameraPose(phaseOrProgress = 'center', ent = null) {
+  const basePos = getBattleBaseCamPos();
+  const baseLook = TARGET_CAM_LOOK.clone();
+  if (!ent || !ent.useIntroCam || phaseOrProgress === 'center') {
+    return { phase: 'center', pos: basePos, look: baseLook };
+  }
+
+  const pCfg = (GAME_RULES && GAME_RULES.battleTransition && GAME_RULES.battleTransition.entranceCameraPhases) || {};
+  const aspect = (typeof window !== 'undefined' && window.innerHeight > 0)
+    ? (window.innerWidth / window.innerHeight)
+    : (16 / 9);
+  const isPortrait = aspect < 0.75;
+
+  const pc = ent.partyCenter || { x: 3.6, y: 1.0, z: -0.75 };
+  const partyLook = new THREE.Vector3(pc.x + (isPortrait ? 0 : 0.15), isPortrait ? 0.55 : 0.98, pc.z);
+  const partyPos = isPortrait
+    ? new THREE.Vector3(pc.x - 0.15, Number(pCfg.partyHeightPortrait ?? 4.8), pc.z + Number(pCfg.partyZoomDistPortrait ?? 15.8))
+    : new THREE.Vector3(pc.x + Number(pCfg.partyOffsetXDesktop ?? 1.15), Number(pCfg.partyHeightDesktop ?? 3.15), pc.z + Number(pCfg.partyZoomDistDesktop ?? 7.4));
+
+  const ec = ent.enemyCenter || { x: -3.2, y: 1.05, z: -0.4 };
+  const isBoss = Boolean(ent.isBoss);
+  const isCrowd = Boolean(ent.isCrowd);
+  const enemyLookY = isBoss ? Math.max(1.35, Number(ent.bossRenderScale || 3.4) * 0.40) : (isPortrait ? 0.65 : 1.02);
+  const enemyLook = new THREE.Vector3(ec.x, enemyLookY, ec.z);
+  const enemyPos = isPortrait
+    ? new THREE.Vector3(
+        ec.x + 0.15,
+        isBoss ? 6.4 : Number(pCfg.enemyHeightPortrait ?? 5.2),
+        ec.z + (isBoss ? Number(pCfg.enemyBossDistPortrait ?? 23.5) : (isCrowd ? Number(pCfg.enemyCrowdDistPortrait ?? 24.5) : Number(pCfg.enemyZoomDistPortrait ?? 17.5)))
+      )
+    : new THREE.Vector3(
+        ec.x + Number(pCfg.enemyOffsetXDesktop ?? -1.35),
+        isBoss ? 4.65 : Number(pCfg.enemyHeightDesktop ?? 3.55),
+        ec.z + (isBoss ? Number(pCfg.enemyBossDistDesktop ?? 12.4) : (isCrowd ? Number(pCfg.enemyCrowdDistDesktop ?? 11.6) : Number(pCfg.enemyZoomDistDesktop ?? 9.2)))
+      );
+
+  if (phaseOrProgress === 'party') {
+    // 起始微拉近，配合黑屏淡出 Zoom-out 入戰場
+    const zFactor = Number(pCfg.fadeOutZoomInFactor ?? 0.84);
+    const initPos = partyLook.clone().add(partyPos.clone().sub(partyLook).multiplyScalar(zFactor));
+    return { phase: 'party', pos: initPos, look: partyLook };
+  }
+  if (phaseOrProgress === 'enemy') {
+    return { phase: 'enemy', pos: enemyPos, look: enemyLook };
+  }
+
+  // 非線性進度插值（起步快、中段高速掃過、尾段緩停）
+  const prog = Math.max(0, Math.min(1, Number(phaseOrProgress) || 0));
+  const partyEnd = Number(pCfg.partyEndRatio ?? 0.28);
+  const enemyArrive = Number(pCfg.enemyArriveRatio ?? 0.64);
+  const enemyEnd = Number(pCfg.enemyEndRatio ?? 0.72);
+  const zFactor = Number(pCfg.fadeOutZoomInFactor ?? 0.84);
+  const panArcZ = isPortrait ? Number(pCfg.panArcZPortrait ?? -2.4) : Number(pCfg.panArcZDesktop ?? -1.5);
+
+  if (prog < partyEnd) {
+    // 段 1：黑屏淡出同時輕微 Zoom-out 定格我方大特寫（easeOutCubic）
+    const u = prog / Math.max(0.01, partyEnd);
+    const easeOut = 1 - Math.pow(1 - u, 3);
+    const curFactor = zFactor + (1 - zFactor) * easeOut;
+    const pos = partyLook.clone().add(partyPos.clone().sub(partyLook).multiplyScalar(curFactor));
+    return { phase: 'party', pos, look: partyLook };
+  }
+
+  if (prog < enemyArrive) {
+    // 段 2：誇張橫掃（我方 → 敵方）：起步快、中段高速掃過（easeInOutCubic）＋前弧感
+    const u = (prog - partyEnd) / Math.max(0.01, enemyArrive - partyEnd);
+    const sweep = u < 0.5 ? (4 * u * u * u) : (1 - Math.pow(-2 * u + 2, 3) * 0.5);
+    const pos = partyPos.clone().lerp(enemyPos, sweep);
+    pos.z += Math.sin(u * Math.PI) * panArcZ;
+    const look = partyLook.clone().lerp(enemyLook, sweep);
+    return { phase: 'enemy', pos, look };
+  }
+
+  if (prog < enemyEnd) {
+    // 段 3：短暫定格敵方陣列，確保報名文字與敵人輪廓清晰可讀
+    return { phase: 'enemy', pos: enemyPos, look: enemyLook };
+  }
+
+  // 段 4：大幅拉遠回中央基準位並緩停（easeOutQuart）
+  const u = (prog - enemyEnd) / Math.max(0.01, 1 - enemyEnd);
+  const easeOutQuart = 1 - Math.pow(1 - u, 4);
+  const pos = enemyPos.clone().lerp(basePos, easeOutQuart);
+  const look = enemyLook.clone().lerp(baseLook, easeOutQuart);
+  return { phase: 'center', pos, look };
+}
+
+export function updateBattleCamera() {
+  if (gameState.mode !== 'BATTLE') return null;
+  if (rt.battleEntrance && rt.battleEntrance.active) return null;
+  if (rt.battleCamActionOverride) return null;
+  const pose = computeBattleCameraPose();
+  rt.lastBattleCamMode = pose.mode;
+  rt.desiredCamPos.copy(pose.pos);
+  rt.desiredCamLook.copy(pose.look);
+  return pose;
+}
 
 export function triggerCameraShake(intensity = 0.2, duration = 0.3) {
   if (typeof gameState !== 'undefined' && gameState.settings && gameState.settings.vfxEnabled === false) return;

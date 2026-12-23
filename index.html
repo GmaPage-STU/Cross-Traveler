@@ -10,6 +10,7 @@
 <div id="game-container">
   <!-- 遇敵／切換場景閃光轉場層 -->
   <div id="encounter-flash"></div>
+  <canvas id="encounter-swirl-canvas" aria-hidden="true"></canvas>
 
   <!-- HD-2D 景深與暗角層 -->
   <div class="vignette-overlay" id="vignette-overlay"></div>
@@ -444,18 +445,18 @@
       <div class="actor-title" id="drawer-actor-name">辛 (紅髮劍士) [主控]</div>
       <div class="boost-ctrl" id="boost-ctrl">
         <div class="boost-seg-bar" id="boost-seg-bar">
-          <button type="button" class="boost-seg-btn active" data-boost="0" data-action="setBoostLevel" data-arg="0" data-arg-type="number">BP0</button>
-          <button type="button" class="boost-seg-btn" data-boost="1" data-action="setBoostLevel" data-arg="1" data-arg-type="number">Lv1</button>
-          <button type="button" class="boost-seg-btn" data-boost="2" data-action="setBoostLevel" data-arg="2" data-arg-type="number">Lv2</button>
-          <button type="button" class="boost-seg-btn" data-boost="3" data-action="setBoostLevel" data-arg="3" data-arg-type="number">Lv3</button>
+          <button type="button" class="boost-seg-btn active" data-boost="0" data-desc-kind="boost" data-desc-arg="0" data-action="setBoostLevel" data-arg="0" data-arg-type="number">BP0</button>
+          <button type="button" class="boost-seg-btn" data-boost="1" data-desc-kind="boost" data-desc-arg="1" data-action="setBoostLevel" data-arg="1" data-arg-type="number">Lv1</button>
+          <button type="button" class="boost-seg-btn" data-boost="2" data-desc-kind="boost" data-desc-arg="2" data-action="setBoostLevel" data-arg="2" data-arg-type="number">Lv2</button>
+          <button type="button" class="boost-seg-btn" data-boost="3" data-desc-kind="boost" data-desc-arg="3" data-action="setBoostLevel" data-arg="3" data-arg-type="number">Lv3</button>
         </div>
       </div>
     </div>
     <div class="cmd-tabs" id="cmd-tabs">
-      <button type="button" class="cmd-tab-btn" data-cmd-tab="attack" data-action="switchCommandTab" data-arg="attack">攻擊</button>
-      <button type="button" class="cmd-tab-btn" data-cmd-tab="skill" data-action="switchCommandTab" data-arg="skill">技能</button>
-      <button type="button" class="cmd-tab-btn" data-cmd-tab="item" data-action="switchCommandTab" data-arg="item">道具</button>
-      <button type="button" class="cmd-tab-btn" data-cmd-tab="guard" data-action="switchCommandTab" data-arg="guard">防禦</button>
+      <button type="button" class="cmd-tab-btn" data-cmd-tab="attack" data-desc-kind="tab" data-desc-arg="attack" data-action="switchCommandTab" data-arg="attack">攻擊</button>
+      <button type="button" class="cmd-tab-btn" data-cmd-tab="skill" data-desc-kind="tab" data-desc-arg="skill" data-action="switchCommandTab" data-arg="skill">技能</button>
+      <button type="button" class="cmd-tab-btn" data-cmd-tab="item" data-desc-kind="tab" data-desc-arg="item" data-action="switchCommandTab" data-arg="item">道具</button>
+      <button type="button" class="cmd-tab-btn" data-cmd-tab="guard" data-desc-kind="tab" data-desc-arg="guard" data-action="switchCommandTab" data-arg="guard">防禦</button>
     </div>
     <div class="cmd-target-mini">
       <span>目標：<strong id="target-name-label">荒漠狂暴沙魔 (BOSS)</strong></span>
@@ -463,24 +464,31 @@
     </div>
   </div>
 
+  <!-- 戰鬥打磨 2/6: 指令階段底部單行說明列（桌面左下、手機直屏指令區上方，不遮敵人） -->
+  <div class="battle-desc-bar battle-only" id="battle-desc-bar" role="status" aria-live="polite">
+    <span class="battle-desc-badge" id="battle-desc-badge">說明</span>
+    <span class="battle-desc-viewport" id="battle-desc-viewport"><span class="battle-desc-text" id="battle-desc-text">揀選玩家指令</span></span>
+    <span class="battle-desc-meta" id="battle-desc-meta" style="display:none;"></span>
+  </div>
+
   <!-- 底部號令與開戰列 (僅戰鬥模式；任務 3.10.2 收合為向上彈出「號令」選單) -->
   <div class="bottom-bar battle-only">
     <div class="battle-orders-anchor" id="battle-orders-anchor">
       <div class="battle-orders-menu" id="battle-orders-menu" role="menu" aria-label="玩家號令選單">
         <div class="battle-orders-menu-title">玩家號令</div>
-        <button class="battle-orders-item" type="button" data-action="focusWeakestAndClose">全員集火破盾</button>
-        <button class="battle-orders-item" type="button" data-action="rerollAIAndClose">AI 重新思考</button>
-        <button class="battle-orders-item" type="button" id="speed-btn" data-action="toggleSpeed">演出速度: 1x</button>
-        <button class="battle-orders-item" type="button" data-action="maxBoostAndClose">全員 BOOST</button>
+        <button class="battle-orders-item" type="button" data-desc-kind="order" data-desc-arg="focusWeakest" data-action="focusWeakestAndClose">全員集火破盾</button>
+        <button class="battle-orders-item" type="button" data-desc-kind="order" data-desc-arg="rerollAI" data-action="rerollAIAndClose">AI 重新思考</button>
+        <button class="battle-orders-item" type="button" id="speed-btn" data-desc-kind="order" data-desc-arg="toggleSpeed" data-action="toggleSpeed">演出速度: 1x</button>
+        <button class="battle-orders-item" type="button" data-desc-kind="order" data-desc-arg="maxBoost" data-action="maxBoostAndClose">全員 BOOST</button>
         <div class="battle-orders-divider"></div>
-        <button class="battle-orders-item danger" type="button" id="btn-battle-escape" data-action="confirmBattleOrderAction" data-arg="escape">撤退回地圖</button>
-        <button class="battle-orders-item danger" type="button" id="btn-battle-retry" data-action="confirmBattleOrderAction" data-arg="retry">重試本戰</button>
+        <button class="battle-orders-item danger" type="button" id="btn-battle-escape" data-desc-kind="order" data-desc-arg="escape" data-action="confirmBattleOrderAction" data-arg="escape">撤退回地圖</button>
+        <button class="battle-orders-item danger" type="button" id="btn-battle-retry" data-desc-kind="order" data-desc-arg="retry" data-action="confirmBattleOrderAction" data-arg="retry">重試本戰</button>
       </div>
       <button class="hex-btn battle-orders-trigger" type="button" id="btn-battle-orders-toggle" data-action="toggleBattleOrdersMenu" aria-expanded="false" aria-controls="battle-orders-menu">
         號令 <span class="orders-caret">▲</span>
       </button>
     </div>
-    <button class="attack-start-btn" id="start-turn-btn" data-action="executeTurn">
+    <button class="attack-start-btn" id="start-turn-btn" data-desc-kind="start_turn" data-action="executeTurn">
       攻擊開始<span>START BATTLE TURN</span>
     </button>
   </div>
@@ -510,6 +518,44 @@
   <div class="battle-entrance-banner" id="battle-entrance-banner" role="status" aria-live="polite" data-action="skipBattleEntrance">
     <div class="battle-entrance-title" id="battle-entrance-title">⚔️ 遭遇！</div>
     <div class="battle-entrance-skip-hint">點擊畫面或按任意鍵跳過</div>
+  </div>
+
+  <!-- 戰鬥打磨 1/6: 入場左下逐隻敵人報名列（不遮敵人、跳過即清） -->
+  <div class="battle-rollcall" id="battle-rollcall" role="status" aria-live="polite"></div>
+  <div class="battle-target-nameplate battle-only" id="battle-target-nameplate" aria-hidden="true"></div>
+
+  <!-- 戰鬥打磨 1/6: 戰鬥勝利結算彈窗（5 秒自動淡出返地圖，點擊或按任意鍵即時關閉） -->
+  <div class="battle-settlement-modal" id="battle-settlement-modal" role="dialog" aria-modal="true" aria-label="戰鬥勝利結算">
+    <div class="settlement-card-shell">
+      <div class="settlement-header">
+        <span class="settlement-badge">VICTORY</span>
+        <h3 class="settlement-title" id="settlement-title">🎉 戰鬥勝利 · 戰後結算</h3>
+      </div>
+      <div class="settlement-rewards-grid" id="settlement-rewards-grid">
+        <div class="settlement-stat-box">
+          <div class="settlement-stat-label">⭐ 獲得經驗</div>
+          <div class="settlement-stat-val exp" id="settlement-exp">+0 EXP</div>
+        </div>
+        <div class="settlement-stat-box">
+          <div class="settlement-stat-label">💰 獲得金幣</div>
+          <div class="settlement-stat-val gold" id="settlement-gold">+$0</div>
+        </div>
+        <div class="settlement-stat-box settlement-drops-box">
+          <div class="settlement-stat-label">🎒 掉落與戰利品</div>
+          <div class="settlement-stat-val drops" id="settlement-drops">無額外掉落</div>
+        </div>
+      </div>
+      <div class="settlement-levelup" id="settlement-levelup" style="display:none;"></div>
+      <div class="settlement-footer">
+        <div class="settlement-progress-track">
+          <div class="settlement-progress-fill" id="settlement-progress-fill"></div>
+        </div>
+        <div class="settlement-footer-row">
+          <div class="settlement-hint" id="settlement-hint">5 秒後自動淡出 · 點擊畫面或按任意鍵立即關閉</div>
+          <button type="button" class="settlement-close-btn" id="btn-settlement-close" data-action="dismissBattleSettlement">關閉</button>
+        </div>
+      </div>
+    </div>
   </div>
 
 </body>
