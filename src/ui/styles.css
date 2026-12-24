@@ -5950,3 +5950,52 @@ body.mode-battle .cmd-target-row-top > span:last-child {
   opacity: 1;
   pointer-events: auto;
 }
+
+/* 圖鑑更新：單行分頁鈕、Session 提醒與精英變色說明條 */
+.codex-tab-btn {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#bestiary-body {
+  -webkit-overflow-scrolling: touch;
+}
+.codex-session-note {
+  font-size: 10px;
+  color: #b0bec5;
+  background: rgba(15, 22, 34, 0.72);
+  border: 1px solid rgba(144, 164, 174, 0.25);
+  border-radius: 5px;
+  padding: 5px 8px;
+  margin-bottom: 8px;
+  line-height: 1.4;
+}
+.codex-elite-note {
+  font-size: 10px;
+  color: #ffe082;
+  background: rgba(58, 42, 12, 0.58);
+  border: 1px solid rgba(255, 202, 40, 0.42);
+  border-radius: 5px;
+  padding: 6px 8px;
+  margin: 6px 0 8px;
+  line-height: 1.45;
+}
+
+@media (max-width: 768px) {
+  #bestiary-modal {
+    left: 10px;
+    right: 10px;
+    top: 56px;
+    width: auto;
+    max-width: calc(100vw - 20px);
+    max-height: calc(100vh - 128px);
+    padding: 10px;
+  }
+  #bestiary-modal .codex-tab-bar {
+    gap: 4px;
+  }
+  #bestiary-modal .codex-tab-btn {
+    font-size: 11px;
+    padding: 6px 2px;
+  }
+}

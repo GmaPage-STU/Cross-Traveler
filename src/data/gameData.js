@@ -78,11 +78,13 @@ export const GAME_DATA = {
   },
 
   // 5. 全 6 種荒漠與遺跡魔物圖鑑 (含純資料異常狀態觸發機率與權重池)
+  // 【圖鑑同步規範（強制）】以後每次新增 NPC／旅伴／寵物／敵人／Boss，皆必須同步補齊於 GAME_DATA（bestiary / party / codexNpcs / maps.definitions[*].npcs），圖鑑 UI 由資料層自動讀取，禁止寫死。
   bestiary: [
     {
       id: 'e1', name: '荒漠狂暴沙魔 (BOSS)', habitat: '荒漠北方祭壇', catchable: false, releaseGold: 0,
       crystal: { fire: 7, earth: 3 }, weaknesses: ['sword', 'water', 'bow', 'axe'],
       ailment: '😵 混亂',
+      chargeSkill: '荒漠毀滅沙暴（全體高傷，破盾可打斷）',
       ailmentConfig: { chance: 0.28, turns: 2, pool: [{ key: 'confuse', weight: 1 }] },
       desc: '統治荒漠遺跡的熾熱魔神，血量低於 60% 或每 3 回合會蓄力施放全體【毀滅沙暴】，必須破盾打斷。'
     },
@@ -118,6 +120,7 @@ export const GAME_DATA = {
       id: 'e6', name: '遺跡暗黑法老 (BOSS)', habitat: '幽暗地下遺跡 (北方神殿)', catchable: false, releaseGold: 0,
       crystal: { water: 5, wind: 5 }, weaknesses: ['sword', 'earth', 'fire', 'bow'],
       ailment: '😵 混亂 / 🪨 石化',
+      chargeSkill: '暗黑法老滅世咒（復甦侍從＋全體毀滅咒術，破盾可打斷）',
       ailmentConfig: { chance: 0.35, turns: 2, pool: [{ key: 'confuse', weight: 0.6 }, { key: 'petrify', weight: 0.4 }] },
       desc: '沉睡於地下神殿深處的古代王者，擁有 12 層護盾，蓄力時會復甦倒下侍從並準備毀滅咒術。'
     }
@@ -204,7 +207,7 @@ export const GAME_DATA = {
   // 8. 4 人主角與初始寵物小隊設定 (P1 玩家主控 ＋ P2~P4 固定編制 AI 隊友；統一由五圍 baseStats 換算衍生能力)
   party: [
     {
-      id: 'p1', name: '辛', jobId: 'traveler', gender: 'male', isAI: false, memberType: 'human', inParty: true, aiTag: '主控', aiStyle: 'player',
+      id: 'p1', name: '辛', codexDesc: '踏上荒漠與遺跡旅途的旅人冒險者，能靈活切換職業、元素水晶並與同行夥伴協力破盾與封印魔物。', jobId: 'traveler', gender: 'male', isAI: false, memberType: 'human', inParty: true, aiTag: '主控', aiStyle: 'player',
       creationAlloc: { vit: 6, str: 6, tgh: 6, spd: 6, mag: 6 },
       appearance: { gender: 'male', hairStyle: 'spiky', hairColor: '#e06938', outfitColor: '#39748a', skinColor: '#ffdbb8' },
       baseStats: { vit: 28, str: 20, tgh: 20, spd: 27, mag: 14 },
@@ -218,7 +221,7 @@ export const GAME_DATA = {
         { id: 's_guard', name: '聖盾防禦', mp: 0, type: 'buff', hits: 0, mult: 0, desc: '防禦架勢，大幅減輕 BOSS 蓄力大招傷害' }
       ],
       pet: {
-        id: 'pet1', name: '水龍蜥', raceId: 'lizard',
+        id: 'pet1', name: '水龍蜥', codexDesc: '與玩家並肩作戰的水屬性爬蟲系夥伴，兼具物理連擊、冰箭破盾與保護主人的能力。', raceId: 'lizard',
         baseStats: { vit: 24, str: 20, tgh: 20, spd: 21, mag: 4 },
         innateCrystal: { water: 8, earth: 2 }, crystal: { water: 8, earth: 2 },
         lv: 1, exp: 0, nextExp: 100, atkMult: 0.99, loyalty: 100, releaseGold: 0,
@@ -230,7 +233,7 @@ export const GAME_DATA = {
       }
     },
     {
-      id: 'p2', name: '烏嚕 (戰斧)', jobId: 'axeman', isAI: true, memberType: 'ai', inParty: true, aiType: 'axeman', aiTag: '戰斧猛攻', aiStyle: 'axeman',
+      id: 'p2', name: '烏嚕 (戰斧)', codexDesc: '豪爽強悍的戰斧少女，專注集火破防目標與蓄力 BOSS，爆發力冠絕全隊。', jobId: 'axeman', isAI: true, memberType: 'ai', inParty: true, aiType: 'axeman', aiTag: '戰斧猛攻', aiStyle: 'axeman',
       baseStats: { vit: 33, str: 20, tgh: 22, spd: 24, mag: 7 },
       limitBreak: { stage: 1, maxStage: 5, bonusText: '斧擊爆發 +6%' },
       affinity: { lv: 2, exp: 45, nextExp: 100, maxLv: 10, title: '熱血戰友' },
@@ -242,7 +245,7 @@ export const GAME_DATA = {
         { id: 's_atk', name: '狂戰雙斧', mp: 0, type: 'axe', hits: 2, mult: 0.72, vfx: 'slash_combo', desc: '0 MP 雙段斧擊削盾' }
       ],
       pet: {
-        id: 'pet2', name: '殺人螳螂', raceId: 'mantis',
+        id: 'pet2', name: '殺人螳螂', codexDesc: '雙刃銳利的高速昆蟲系戰寵，擅長高傷斧系斬擊與追擊破防目標。', raceId: 'mantis',
         baseStats: { vit: 17, str: 21, tgh: 14, spd: 31, mag: 2 },
         innateCrystal: { wind: 7, earth: 3 }, crystal: { wind: 7, earth: 3 },
         lv: 1, exp: 0, nextExp: 100, atkMult: 1.0, loyalty: 100, releaseGold: 0,
@@ -254,7 +257,7 @@ export const GAME_DATA = {
       }
     },
     {
-      id: 'p3', name: '托布 (魔法師)', jobId: 'mage', isAI: true, memberType: 'ai', inParty: true, aiType: 'mage', aiTag: '魔導解析', aiStyle: 'mage',
+      id: 'p3', name: '托布 (魔法師)', codexDesc: '冷靜沉著的魔法師，能掃描敵群弱點並施展全體元素魔法迅速削盾。', jobId: 'mage', isAI: true, memberType: 'ai', inParty: true, aiType: 'mage', aiTag: '魔導解析', aiStyle: 'mage',
       baseStats: { vit: 20, str: 10, tgh: 15, spd: 21, mag: 35 },
       limitBreak: { stage: 0, maxStage: 5, bonusText: '元素魔傷 +5%' },
       affinity: { lv: 1, exp: 60, nextExp: 100, maxLv: 10, title: '默契夥伴' },
@@ -267,7 +270,7 @@ export const GAME_DATA = {
         { id: 's_staff', name: '魔杖敲擊', mp: 0, type: 'staff', hits: 1, mult: 0.85, vfx: 'slash_combo', desc: '0 MP 杖系物理敲擊' }
       ],
       pet: {
-        id: 'pet3', name: '綠翼使魔', raceId: 'imp',
+        id: 'pet3', name: '綠翼使魔', codexDesc: '靈巧的風系魔寵，配合魔導士主人的節奏施放風刃與火球進行弱點協同。', raceId: 'imp',
         baseStats: { vit: 14, str: 19, tgh: 12, spd: 26, mag: 15 },
         innateCrystal: { wind: 6, water: 4 }, crystal: { wind: 6, water: 4 },
         lv: 1, exp: 0, nextExp: 100, atkMult: 0.91, loyalty: 100, releaseGold: 0,
@@ -279,7 +282,7 @@ export const GAME_DATA = {
       }
     },
     {
-      id: 'p4', name: '蘭斯 (弓箭手)', jobId: 'archer', isAI: true, memberType: 'ai', inParty: true, aiType: 'archer', aiTag: '弓箭援護', aiStyle: 'archer',
+      id: 'p4', name: '蘭斯 (弓箭手)', codexDesc: '沉穩的弓箭手，兼具全體亂射破盾與隊伍治療支援，危急時優先穩住血線。', jobId: 'archer', isAI: true, memberType: 'ai', inParty: true, aiType: 'archer', aiTag: '弓箭援護', aiStyle: 'archer',
       baseStats: { vit: 22, str: 19, tgh: 15, spd: 32, mag: 25 },
       limitBreak: { stage: 1, maxStage: 5, bonusText: '全隊速度 +4%' },
       affinity: { lv: 2, exp: 20, nextExp: 100, maxLv: 10, title: '信賴守護' },
@@ -291,7 +294,7 @@ export const GAME_DATA = {
         { id: 's_bow', name: '精準狙擊', mp: 0, type: 'bow', hits: 1, mult: 1.05, vfx: 'multishot', desc: '0 MP 弓系單體狙擊' }
       ],
       pet: {
-        id: 'pet4', name: '赤目石像鬼', raceId: 'gargoyle',
+        id: 'pet4', name: '赤目石像鬼', codexDesc: '堅固的防禦型石像魔寵，善於地系反擊與關鍵時刻護衛主人。', raceId: 'gargoyle',
         baseStats: { vit: 25, str: 20, tgh: 25, spd: 19, mag: 5 },
         innateCrystal: { fire: 6, earth: 4 }, crystal: { fire: 6, earth: 4 },
         lv: 1, exp: 0, nextExp: 100, atkMult: 1.0, loyalty: 100, releaseGold: 0,
@@ -696,6 +699,8 @@ export const GAME_DATA = {
     {
       id: 'npc_camp_alchemist',
       name: '營火鍊金師・巴爾',
+      spriteType: 'elderA',
+      palette: { hair: '#eceff1', outfit: '#c62828', skin: '#f5d0b5', accent: '#ffb300' },
       role: '營火補給與水晶鍛造',
       location: '荒漠前哨營地 (7, 10)',
       icon: '🔥',
@@ -705,6 +710,8 @@ export const GAME_DATA = {
     {
       id: 'npc_merchant_luna',
       name: '旅人商隊官・露娜',
+      spriteType: 'woman',
+      palette: { hair: '#5d4037', outfit: '#1e88e5', skin: '#ffdbb8', accent: '#ffe082' },
       role: '道具與封印卡商販',
       location: '荒漠前哨營地・營火市集',
       icon: '🎒',
@@ -714,6 +721,8 @@ export const GAME_DATA = {
     {
       id: 'npc_gate_keeper',
       name: '遺跡守望者・卡爾',
+      spriteType: 'man',
+      palette: { hair: '#455a64', outfit: '#546e7a', skin: '#f1c29b', accent: '#90caf9' },
       role: '地下遺跡傳送石門引導',
       location: '荒漠北方石門 (7, 1)',
       icon: '🗿',
@@ -1149,7 +1158,8 @@ export const GAME_DATA = {
       prefix: '',
       badge: '',
       cacheSuffix: '__elite',
-      petVarianceRange: { min: 1, max: 2 }
+      petVarianceRange: { min: 1, max: 2 },
+      codexNote: '精英變色個體：與普通敵人同造型但呈現異色光澤（大地圖具金色光圈），體型略大且戰力較強。'
     },
     enemyTemplates: {
       e2: {

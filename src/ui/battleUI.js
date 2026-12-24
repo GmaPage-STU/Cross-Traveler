@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import { BESTIARY_CATALOG, ITEM_CATALOG, STATUS_META } from '../data/gameData.js';
+import { BESTIARY_CATALOG, GAME_DATA, ITEM_CATALOG, STATUS_META } from '../data/gameData.js';
 import { GAME_RULES, PIXEL_ICONS, calcCaptureRate, ensureStatuses, formatCrystalLabel, formatHpDisplay, formatMpDisplay, formatStatDisplay, getHpBarStateClass, getPixelIcon, hasAnyStatus, soundFX } from '../data/rules.js';
 import { hooks } from '../core/hooks.js';
 import { customSpriteRegistry, gameState, rt, syncActivePetToBag } from '../core/state.js';
 import { CommandDispatcher } from '../core/dispatcher.js';
-import { SpriteSheetAnimator, createAnimatedBillboardUnit, createUnitDefaultSheetCanvas } from '../scene/sprites.js';
+import { SpriteSheetAnimator, createAnimatedBillboardUnit, createUnitDefaultSheetCanvas, createVillagerSprite } from '../scene/sprites.js';
 import { BATTLE_PET_SCALE, disposeObject3D, projectToScreen } from '../scene/threeScene.js';
 import { escapeToOverworld } from '../world/overworld.js';
 import { decideAITeammateAction, formatActionPreview, spawnSpeechBubble, syncAIPlansForCaptainSeal } from '../battle/ai.js';
@@ -1317,12 +1317,12 @@ export function toggleModal(modalId) {
   });
 }
 
-// 任務 3.7.2: 冒險圖鑑 4 分頁渲染（BOSS / 怪物 / NPC / 旅伴，分類分頁不使用 emoji）
+// 【圖鑑同步規範（強制）】冒險圖鑑 4 分頁（旅伴 / NPC / 敵人 / BOSS）全程由 GAME_DATA 數據驅動渲染，不寫死角色清單
 export function renderBestiaryModal() {
   const body = document.getElementById('bestiary-body');
   if (!body) return;
 
-  if (!hooks.CODEX_TABS.some((t) => t.key === rt.activeCodexTab)) rt.activeCodexTab = 'boss';
+  if (!hooks.CODEX_TABS.some((t) => t.key === rt.activeCodexTab)) rt.activeCodexTab = 'companion';
   const tabBarHtml = `
     <div class="codex-tab-bar" id="codex-tab-bar" role="tablist" aria-label="圖鑑分類">
       ${hooks.CODEX_TABS.map((t) => {
@@ -1331,15 +1331,54 @@ export function renderBestiaryModal() {
         return `<button type="button" class="codex-tab-btn ${isActive ? 'active' : ''}" data-codex-tab="${t.key}" role="tab" aria-selected="${isActive}" data-action="switchCodexTab" data-arg="${t.key}">${t.label} (${count})</button>`;
       }).join('')}
     </div>
+    <div class="codex-session-note" id="codex-session-note">※ 圖鑑解鎖狀態僅於本次 Session 內保存（存檔系統尚未實裝，重新整理頁面將重置）。</div>
   `;
 
   const entries = hooks.getCodexEntriesByTab(rt.activeCodexTab);
 
-  if (rt.activeCodexTab === 'boss' || rt.activeCodexTab === 'monster') {
+  // 輔助：繪製角色／怪物／NPC 像素縮圖（未解鎖時自動套用純黑剪影）
+  const drawSpriteThumb = (canvasId, opts = {}) => {
+    const cv = document.getElementById(canvasId);
+    if (!cv) return;
+    const ctx = cv.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, cv.width, cv.height);
+
+    let sheet = null;
+    let cols = 4;
+    let rows = 2;
+    if (opts.spriteType) {
+      const sp = createVillagerSprite(opts.spriteType, opts.palette || {});
+      sheet = sp?.canvas || null;
+      cols = sp?.cols || 4;
+      rows = sp?.rows || 1;
+    } else {
+      const key = opts.spriteId || 'p1';
+      const reg = customSpriteRegistry[key];
+      sheet = reg?.imageElement || reg?.canvas || createUnitDefaultSheetCanvas(key);
+      cols = reg?.cols || 4;
+      rows = reg?.rows || 2;
+    }
+    if (!sheet) return;
+    const fw = sheet.width / cols;
+    const fh = sheet.height / rows;
+    ctx.drawImage(sheet, 0, 0, fw, fh, 0, 0, cv.width, cv.height);
+
+    if (opts.silhouette) {
+      ctx.globalCompositeOperation = 'source-in';
+      ctx.fillStyle = '#111622';
+      ctx.fillRect(0, 0, cv.width, cv.height);
+      ctx.globalCompositeOperation = 'source-over';
+    }
+  };
+
+  if (rt.activeCodexTab === 'monster' || rt.activeCodexTab === 'boss') {
+    const isBossTab = rt.activeCodexTab === 'boss';
     const seenCount = BESTIARY_CATALOG.filter(m => (gameState.bestiary[m.id]?.seen || 0) > 0).length;
     const catchableTotal = BESTIARY_CATALOG.filter(m => m.catchable).length;
     const capCount = BESTIARY_CATALOG.filter(m => m.catchable && (gameState.bestiary[m.id]?.captured || 0) > 0).length;
-    const pct = Math.round(((seenCount + capCount) / (BESTIARY_CATALOG.length + catchableTotal)) * 100);
+    const pct = Math.round(((seenCount + capCount) / Math.max(1, BESTIARY_CATALOG.length + catchableTotal)) * 100);
+    const eliteNote = GAME_DATA.encounters?.elite?.codexNote || '';
 
     body.innerHTML = `
       ${tabBarHtml}
@@ -1354,32 +1393,54 @@ export function renderBestiaryModal() {
           <span>${gameState.bestiaryMilestones.allCatchable ? '[已完成]' : '[未達成]'} 全種族收服獎 ($350 + 2張封印卡)</span>
         </div>
       </div>
+      ${(!isBossTab && eliteNote) ? `<div class="codex-elite-note">${eliteNote}</div>` : ''}
       <div class="bestiary-grid">
         ${entries.map(m => {
           const rec = gameState.bestiary[m.id] || { seen: 0, defeated: 0, captured: 0 };
           const isSeen = rec.seen > 0;
+          const isDefeated = rec.defeated > 0 || Boolean(gameState.defeatedBosses && gameState.defeatedBosses[m.id]);
+          const isUnlocked = isBossTab ? isDefeated : isSeen;
           const isCap = rec.captured > 0;
-          const statusTag = m.catchable
-            ? (isCap ? `<span style="color:#69f0ae;font-size:10px;">已收服 (${rec.captured})</span>` : `<span style="color:#ffe082;font-size:10px;">可封印</span>`)
-            : `<span style="color:#ff8a80;font-size:10px;">區域 BOSS</span>`;
+          const statusTag = isBossTab
+            ? (isDefeated ? `<span style="color:#69f0ae;font-size:10px;">已討伐</span>` : `<span style="color:#ff8a80;font-size:10px;">未討伐 BOSS</span>`)
+            : (isCap ? `<span style="color:#69f0ae;font-size:10px;">已收服 (${rec.captured})</span>` : (isSeen ? `<span style="color:#ffe082;font-size:10px;">已遭遇 · 可封印</span>` : `<span style="color:#90a4ae;font-size:10px;">未遭遇</span>`));
+
+          if (!isUnlocked) {
+            return `
+              <div class="bestiary-card unseen" data-codex-id="${m.id}" data-unlocked="false">
+                <canvas class="bestiary-thumb" id="bestiary-cv-${m.id}" width="48" height="48"></canvas>
+                <div class="bestiary-info">
+                  <div class="bestiary-head">
+                    <span>？？？</span>
+                    ${statusTag}
+                  </div>
+                  <div style="font-size:10px;color:#90a4ae;">${isBossTab ? '所在地：？？？ · 弱點／蓄力技：？？？' : '出現地區：？？？ · 弱點：？？？'}</div>
+                  <div style="font-size:10px;color:#b0bec5;">${isBossTab ? '討伐此區域 BOSS 後解鎖完整弱點、蓄力技與生態情報。' : '遭遇此魔物後解鎖弱點、出現地區與精英變色版情報。'}</div>
+                </div>
+              </div>
+            `;
+          }
+
           return `
-            <div class="bestiary-card ${isCap ? 'captured' : ''} ${!isSeen ? 'unseen' : ''}">
+            <div class="bestiary-card ${isCap || isDefeated ? 'captured' : ''}" data-codex-id="${m.id}" data-unlocked="true">
               <canvas class="bestiary-thumb" id="bestiary-cv-${m.id}" width="48" height="48"></canvas>
               <div class="bestiary-info">
                 <div class="bestiary-head">
-                  <span>${isSeen ? m.name : '？？？ (尚未遭遇)'}</span>
+                  <span>${m.name}</span>
                   ${statusTag}
                 </div>
                 <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
                   <span class="crystal-pill">水晶 ${formatCrystalLabel(m.crystal)}</span>
-                  <span style="font-size:10px;color:#90caf9;">出沒：${m.habitat}</span>
+                  <span style="font-size:10px;color:#90caf9;">${isBossTab ? '所在地' : '出現地區'}：${m.habitat}</span>
                 </div>
                 <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
                   <span>弱點：</span>
-                  ${m.weaknesses.map(w => `<span class="weak-icon" style="width:16px;height:16px;">${PIXEL_ICONS[w] || ''}</span>`).join('')}
+                  ${(m.weaknesses || []).map(w => `<span class="weak-icon" style="width:16px;height:16px;">${PIXEL_ICONS[w] || ''}</span>`).join('')}
                   <span style="margin-left:4px;color:#f48fb1;">異常：${m.ailment}</span>
                 </div>
-                <div style="font-size:10px;color:#b0bec5;">${isSeen ? m.desc : '前往對應區域遭遇此魔物即可解鎖詳細生態與戰術情報。'}</div>
+                ${isBossTab && m.chargeSkill ? `<div style="font-size:10px;color:#ffab91;">蓄力技：${m.chargeSkill}</div>` : ''}
+                ${!isBossTab ? `<div style="font-size:9.5px;color:#ffe082;">精英變色版：同造型異色個體（大地圖金色光圈）</div>` : ''}
+                <div style="font-size:10px;color:#b0bec5;">${m.desc}</div>
                 <div style="font-size:9.5px;color:#80deea;">遭遇 ${rec.seen} 次 · 擊敗 ${rec.defeated} 次${m.catchable ? ` · 放生價值 $${m.releaseGold}+` : ''}</div>
               </div>
             </div>
@@ -1389,26 +1450,10 @@ export function renderBestiaryModal() {
     `;
 
     entries.forEach(m => {
-      const cv = document.getElementById(`bestiary-cv-${m.id}`);
-      if (!cv) return;
-      const ctx = cv.getContext('2d');
-      ctx.imageSmoothingEnabled = false;
-      const reg = customSpriteRegistry[m.id];
-      const sheet = reg?.imageElement || reg?.canvas || createUnitDefaultSheetCanvas(m.id);
-      const cols = reg?.cols || 4;
-      const rows = reg?.rows || 2;
-      const fw = sheet.width / cols;
-      const fh = sheet.height / rows;
-      ctx.clearRect(0, 0, 48, 48);
-      ctx.drawImage(sheet, 0, 0, fw, fh, 0, 0, 48, 48);
-
-      const isSeen = (gameState.bestiary[m.id]?.seen || 0) > 0;
-      if (!isSeen) {
-        ctx.globalCompositeOperation = 'source-in';
-        ctx.fillStyle = '#111622';
-        ctx.fillRect(0, 0, 48, 48);
-        ctx.globalCompositeOperation = 'source-over';
-      }
+      const rec = gameState.bestiary[m.id] || { seen: 0, defeated: 0 };
+      const isDefeated = rec.defeated > 0 || Boolean(gameState.defeatedBosses && gameState.defeatedBosses[m.id]);
+      const isUnlocked = isBossTab ? isDefeated : (rec.seen > 0);
+      drawSpriteThumb(`bestiary-cv-${m.id}`, { spriteId: m.id, silhouette: !isUnlocked });
     });
     return;
   }
@@ -1418,59 +1463,53 @@ export function renderBestiaryModal() {
       ${tabBarHtml}
       <div class="bestiary-grid">
         ${entries.map((npc) => {
-          const shortMark = (npc.name || 'N').slice(0, 1);
           const servicesHtml = (npc.services || []).map((svc) => `<span class="codex-tag">${svc}</span>`).join('');
           return `
-            <div class="bestiary-card">
-              <div class="codex-npc-avatar" aria-hidden="true">${shortMark}</div>
+            <div class="bestiary-card" data-codex-id="${npc.id}">
+              <canvas class="bestiary-thumb" id="bestiary-cv-${npc.id}" width="48" height="48"></canvas>
               <div class="bestiary-info">
                 <div class="bestiary-head">
                   <span>${npc.name}</span>
                   <span style="color:#ffe082;font-size:10px;">${npc.role}</span>
                 </div>
-                <div style="font-size:10px;color:#90caf9;">位置：${npc.location}</div>
+                <div style="font-size:10px;color:#90caf9;">所在地：${npc.location}</div>
                 <div style="font-size:10px;color:#b0bec5;">${npc.desc}</div>
-                <div class="codex-tag-row">${servicesHtml}</div>
+                ${servicesHtml ? `<div class="codex-tag-row">${servicesHtml}</div>` : ''}
               </div>
             </div>
           `;
         }).join('')}
       </div>
     `;
+    entries.forEach((npc) => {
+      drawSpriteThumb(`bestiary-cv-${npc.id}`, {
+        spriteType: npc.spriteType,
+        palette: npc.palette,
+        spriteId: npc.spriteId || 'p3',
+        silhouette: false
+      });
+    });
     return;
   }
 
-  // companion tab
+  // 旅伴分頁：玩家＋三位 AI 旅伴＋寵物（顯示造型、職業、簡介、技能）
   body.innerHTML = `
     ${tabBarHtml}
     <div class="bestiary-grid">
       ${entries.map((c) => {
-        const isInParty = c.inParty !== false;
-        const statusBadge = isInParty
-          ? '<span style="color:#69f0ae;font-size:10px;">隊伍中</span>'
-          : '<span style="color:#ffb74d;font-size:10px;">營地待命</span>';
-        const lb = Number.isFinite(c.limitBreak) ? c.limitBreak : 0;
-        const aff = Number.isFinite(c.affinity) ? c.affinity : 50;
-        const petText = c.pet ? `${c.pet.name} Lv.${c.pet.lv || 1}` : '無同行寵物';
-        const roleLabel = c.memberType === 'human' ? '真人玩家席位' : 'AI 旅伴';
+        const skillsHtml = (c.skills || []).map((sk) => `<span class="codex-tag">${sk.name}</span>`).join('');
+        const badgeColor = c.entryKind === 'player' ? '#ffca28' : (c.entryKind === 'pet' ? '#80deea' : '#69f0ae');
         return `
-          <div class="bestiary-card ${isInParty ? 'captured' : ''}">
+          <div class="bestiary-card ${c.inParty ? 'captured' : ''}" data-codex-id="${c.id}" data-entry-kind="${c.entryKind}">
             <canvas class="bestiary-thumb" id="bestiary-cv-${c.id}" width="48" height="48"></canvas>
             <div class="bestiary-info">
               <div class="bestiary-head">
-                <span>${c.name} · Lv.${c.lv || 1}</span>
-                ${statusBadge}
+                <span>${c.name}</span>
+                <span style="color:${badgeColor};font-size:10px;">${c.jobName}</span>
               </div>
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:10px;color:#90caf9;">
-                <span>${c.role || '冒險旅伴'}</span>
-                <span style="color:#b0bec5;">(${roleLabel})</span>
-              </div>
-              <div style="font-size:10px;color:#cfd8dc;">HP ${formatHpDisplay(c.hp)}/${formatStatDisplay(c.maxHp)} · MP ${formatMpDisplay(c.mp)}/${formatStatDisplay(c.maxMp)} · 敏捷 ${formatStatDisplay(c.agi)}</div>
-              <div class="codex-tag-row">
-                <span class="codex-tag">限界突破 Lv.${lb}</span>
-                <span class="codex-tag">親密度 ${aff}/100</span>
-                <span class="codex-tag">旅伴寵物：${petText}</span>
-              </div>
+              <div style="font-size:10px;color:#90caf9;">${c.roleTag}${c.petName ? ` · 寵物：${c.petName}` : ''}</div>
+              <div style="font-size:10px;color:#b0bec5;">${c.desc}</div>
+              ${skillsHtml ? `<div class="codex-tag-row">${skillsHtml}</div>` : ''}
             </div>
           </div>
         `;
@@ -1479,18 +1518,7 @@ export function renderBestiaryModal() {
   `;
 
   entries.forEach((c) => {
-    const cv = document.getElementById(`bestiary-cv-${c.id}`);
-    if (!cv) return;
-    const ctx = cv.getContext('2d');
-    ctx.imageSmoothingEnabled = false;
-    const reg = customSpriteRegistry[c.id];
-    const sheet = reg?.imageElement || reg?.canvas || createUnitDefaultSheetCanvas(c.id);
-    const cols = reg?.cols || 4;
-    const rows = reg?.rows || 2;
-    const fw = sheet.width / cols;
-    const fh = sheet.height / rows;
-    ctx.clearRect(0, 0, 48, 48);
-    ctx.drawImage(sheet, 0, 0, fw, fh, 0, 0, 48, 48);
+    drawSpriteThumb(`bestiary-cv-${c.id}`, { spriteId: c.spriteId || c.id, silhouette: false });
   });
 }
 

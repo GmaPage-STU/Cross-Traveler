@@ -1078,11 +1078,12 @@ export function renderCompanionDetail() {
   bd.classList.add('open');
 }
 // 任務 3.7.1：圖鑑 4 分頁（BOSS / 怪物 / NPC / 旅伴）資料查詢層
+// 【圖鑑同步規範（強制）】圖鑑四類分頁全程由 GAME_DATA 動態讀取；新增 NPC／旅伴／寵物／敵人／Boss 時只需更新 GAME_DATA 即自動入圖鑑。
 export const CODEX_TABS = [
-  { key: 'boss', label: 'BOSS' },
-  { key: 'monster', label: '怪物' },
+  { key: 'companion', label: '旅伴' },
   { key: 'npc', label: 'NPC' },
-  { key: 'companion', label: '旅伴' }
+  { key: 'monster', label: '敵人' },
+  { key: 'boss', label: 'BOSS' }
 ];
 
 export function switchCodexTab(tab) {
@@ -1101,13 +1102,101 @@ export function getCodexEntriesByTab(tab) {
     return list.filter((m) => Boolean(m.catchable));
   }
   if (tab === 'npc') {
-    return Array.isArray(GAME_DATA?.codexNpcs) ? GAME_DATA.codexNpcs : [];
+    const result = [];
+    const seenIds = new Set();
+    const cleanMapName = (name) => String(name || '').replace(/（\d+×\d+）/g, '').trim();
+
+    // 1. 先收錄 GAME_DATA.codexNpcs（營火／傳送門常駐 NPC）
+    if (Array.isArray(GAME_DATA?.codexNpcs)) {
+      GAME_DATA.codexNpcs.forEach((npc) => {
+        if (!npc || !npc.id || seenIds.has(npc.id)) return;
+        seenIds.add(npc.id);
+        result.push({
+          ...npc,
+          location: npc.location || '荒漠前哨營地',
+          role: npc.role || '在地居民',
+          desc: npc.codexDesc || npc.desc || ''
+        });
+      });
+    }
+
+    // 2. 自動掃描所有 GAME_DATA.maps.definitions[*].npcs（沙風村、各處店舖、王都及未來所有新地圖 NPC）
+    const mapDefs = GAME_DATA?.maps?.definitions || {};
+    Object.values(mapDefs).forEach((mDef) => {
+      if (!mDef || !Array.isArray(mDef.npcs)) return;
+      const locLabel = cleanMapName(mDef.name) || mDef.id;
+      mDef.npcs.forEach((npc) => {
+        if (!npc || !npc.id || seenIds.has(npc.id)) return;
+        seenIds.add(npc.id);
+        const firstLine = (Array.isArray(npc.dialog) && npc.dialog[0]) ? String(npc.dialog[0]) : '';
+        result.push({
+          id: npc.id,
+          name: npc.name || npc.id,
+          role: npc.role || (npc.interactionType === 'shop' ? '道具店舖' : (mDef.mode === 'interior' ? '室內居民' : '城鎮居民')),
+          location: npc.location || locLabel,
+          desc: npc.codexDesc || npc.desc || firstLine || '駐守於此地的旅途見證者。',
+          spriteType: npc.spriteType || null,
+          palette: npc.palette || null,
+          spriteId: npc.spriteId || null,
+          services: npc.services || (npc.interactionType === 'shop' ? ['販售道具與封印卡'] : [])
+        });
+      });
+    });
+    return result;
   }
   if (tab === 'companion') {
     const source = (typeof rt.partyState !== 'undefined' && Array.isArray(rt.partyState) && rt.partyState.length > 0)
       ? rt.partyState
       : (GAME_DATA?.party || []);
-    return source.filter((p) => Boolean(p && p.isAI));
+    const templateMap = {};
+    (GAME_DATA?.party || []).forEach((tp) => { if (tp && tp.id) templateMap[tp.id] = tp; });
+    const jobsMap = GAME_DATA?.jobs || {};
+    const entries = [];
+
+    // 玩家＋全部旅伴
+    source.forEach((p) => {
+      if (!p) return;
+      const tpl = templateMap[p.id] || {};
+      const jobDef = jobsMap[p.jobId] || jobsMap[tpl.jobId] || null;
+      const jobName = jobDef?.name || p.role || (p.isAI ? 'AI 旅伴' : '旅人');
+      entries.push({
+        id: p.id,
+        spriteId: p.id,
+        entryKind: p.isAI ? 'companion' : 'player',
+        name: p.name,
+        lv: p.lv || 1,
+        inParty: p.inParty !== false,
+        jobName,
+        roleTag: p.isAI ? 'AI 旅伴' : '玩家主角',
+        desc: p.codexDesc || tpl.codexDesc || jobDef?.desc || '與你並肩作戰的冒險夥伴。',
+        skills: Array.isArray(p.skills) ? p.skills : (tpl.skills || []),
+        petName: p.pet ? p.pet.name : ''
+      });
+    });
+
+    // 全部同行寵物（由隊伍與預設模板自動讀取）
+    const seenPetIds = new Set();
+    source.forEach((p) => {
+      const tpl = templateMap[p?.id] || {};
+      const pet = p?.pet || tpl.pet;
+      if (!pet || !pet.id || seenPetIds.has(pet.id)) return;
+      seenPetIds.add(pet.id);
+      const tplPet = tpl.pet || {};
+      entries.push({
+        id: pet.id,
+        spriteId: pet.sourceUnitId || pet.id,
+        entryKind: 'pet',
+        name: pet.name,
+        lv: pet.lv || 1,
+        inParty: p.inParty !== false && p.hasPet !== false,
+        jobName: '同行寵物',
+        roleTag: `${p.name} 的夥伴`,
+        desc: pet.codexDesc || tplPet.codexDesc || '忠誠跟隨旅伴作戰的魔物夥伴。',
+        skills: Array.isArray(pet.skills) ? pet.skills : (tplPet.skills || [])
+      });
+    });
+
+    return entries;
   }
   return [];
 }

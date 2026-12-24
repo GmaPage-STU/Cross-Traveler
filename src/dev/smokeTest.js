@@ -14,7 +14,7 @@ import { assignEnemyRollCallLabels, clearBattleRollCall, dismissBattleSettlement
 import { getBattleTransitionState } from '../battle/transition.js';
 import { runBalanceSim } from '../battle/sim.js';
 import { chooseBasicAttackAction, chooseGuardAction, confirmBattleOrderAction, formatBattleDesc, getActiveSkillEntries, getBattleDescMarqueeState, getBattleDescText, getPartyTargetOptions, getSkillPreviewMeta, renderPartyPanel, setBoostLevel, setPreviewTarget, submitPlayerCommand, switchCommandTab, syncBattleDescBar } from '../ui/battleUI.js';
-import { OW_MAP_MODES, allocatePlayerStat, buyFromNpcShop, closeNpcDialog, continueFreeExploration, equipItem, getCarriedPetSlots, gmSkipCreation, gmSwitchPlayerJob, openNpcDialog, openOverworldMenu, openVictoryModal, resetDualBossChallenge, setBattleCameraEnabled, setReducedMotionEnabled, setBattleEntranceEnabled, setOverworldMapMode, setOverworldPartyView, switchCodexTab, switchSettingsTab, useFieldBagItem } from '../ui/menus.js';
+import { OW_MAP_MODES, allocatePlayerStat, buyFromNpcShop, closeNpcDialog, continueFreeExploration, equipItem, getCarriedPetSlots, gmSkipCreation, gmSwitchPlayerJob, openNpcDialog, openOverworldMenu, openVictoryModal, resetDualBossChallenge, setBattleCameraEnabled, setReducedMotionEnabled, setBattleEntranceEnabled, setOverworldMapMode, setOverworldPartyView, CODEX_TABS, getCodexEntriesByTab, switchCodexTab, switchSettingsTab, useFieldBagItem } from '../ui/menus.js';
 
 export function runSmokeTest() {
   const purity = verifyGameDataPurity();
@@ -1274,6 +1274,48 @@ export function runSmokeTest() {
         return cfgOk && canvasOk && apiOk && phaseSeqOk && reducedFixedOk && skipCleanOk;
       })(),
       detail: 'battleTransition 純 JSON、2D 漩渦覆蓋層、我方→敵方→中央三段運鏡、減少動態黑屏固定中央與跳過零殘留 PASS'
+    },
+    {
+      name: '31. 圖鑑更新四類數據驅動（旅伴含玩家與寵物、全村店王都 NPC、敵人精英說明與剪影、雙 BOSS 蓄力技與未討伐剪影）',
+      pass: (() => {
+        const tabsOk = Array.isArray(CODEX_TABS) && CODEX_TABS.length === 4 &&
+          ['companion', 'npc', 'monster', 'boss'].every(k => CODEX_TABS.some(t => t.key === k));
+        const comp = getCodexEntriesByTab('companion');
+        const forbiddenTerms = ['隊長', '狂戰士', '精算', '守護型'];
+        const partyRawDescs = [];
+        for (const m of (Array.isArray(GAME_DATA.party) ? GAME_DATA.party : [])) {
+          if (m.codexDesc) partyRawDescs.push(m.codexDesc);
+          if (m.pet?.codexDesc) partyRawDescs.push(m.pet.codexDesc);
+        }
+        const compTermsClean = partyRawDescs.length >= 8 &&
+          partyRawDescs.every(d => forbiddenTerms.every(t => !String(d).includes(t)));
+        const compOk = comp.some(c => c.id === 'p1' && c.entryKind === 'player') &&
+          ['p2', 'p3', 'p4'].every(id => comp.some(c => c.id === id)) &&
+          comp.filter(c => c.entryKind === 'pet').length >= 4 &&
+          comp.every(c => Boolean(c.jobName && c.desc && Array.isArray(c.skills) && c.skills.length > 0)) &&
+          compTermsClean;
+
+        const npcs = getCodexEntriesByTab('npc');
+        const mustHaveNpcNames = [
+          '奧爾登', '凱恩', '米婭', '托馬斯', '小豆', '小花', '巴魯', '莉娜',
+          '瑪莎', '老吉姆', '艾蓮娜', '雷奧', '賽門', '菲奧娜', '克拉拉'
+        ];
+        const npcOk = npcs.length >= 22 &&
+          mustHaveNpcNames.every(nm => npcs.some(n => String(n.name || '').includes(nm))) &&
+          npcs.every(n => Boolean(n.location && n.desc));
+
+        const monsters = getCodexEntriesByTab('monster');
+        const eliteNoteOk = Boolean(GAME_DATA.encounters?.elite?.codexNote && GAME_DATA.encounters.elite.codexNote.includes('精英'));
+        const monsterOk = monsters.length >= 4 && eliteNoteOk;
+
+        const bosses = getCodexEntriesByTab('boss');
+        const bossOk = bosses.length >= 2 &&
+          bosses.some(b => b.id === 'e1' && Boolean(b.chargeSkill)) &&
+          bosses.some(b => b.id === 'e6' && Boolean(b.chargeSkill));
+
+        return tabsOk && compOk && npcOk && monsterOk && bossOk;
+      })(),
+      detail: '4 類分頁純 GAME_DATA 驅動：旅伴含玩家+3旅伴+4寵物、25 位全地圖 NPC、敵人含精英變色說明、雙 BOSS 含蓄力技與未討伐剪影 PASS'
     }
   ];
 
