@@ -686,7 +686,8 @@ export function prepareCommandPhase() {
   rt.battleCamActionOverride = false;
   if (typeof document !== 'undefined' && document.body) document.body.classList.remove('battle-executing');
   flushPendingQualityDowngrade();
-  document.getElementById('start-turn-btn').disabled = false;
+  const startBtn = document.getElementById('start-turn-btn');
+  if (startBtn) { startBtn.disabled = false; startBtn.classList.remove('is-ready'); }
   document.getElementById('command-drawer').style.display = 'block';
   document.getElementById('turn-num').innerText = rt.turnNumber;
   CommandDispatcher.resetTurn(rt.turnNumber);
@@ -755,7 +756,8 @@ export async function executeTurn() {
   rt.previewTargetId = null;
   rt.battleCamActionOverride = false;
   gameState.stats.totalTurns += 1;
-  document.getElementById('start-turn-btn').disabled = true;
+  const startBtnExec = document.getElementById('start-turn-btn');
+  if (startBtnExec) { startBtnExec.disabled = true; startBtnExec.classList.remove('is-ready'); }
   document.getElementById('command-drawer').style.display = 'none';
 
   // 透過 CommandDispatcher 統一組裝並依敏捷排序本回合行動佇列

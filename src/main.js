@@ -152,6 +152,7 @@ registerActions({
   toggleBattlePartyCollapse: () => battleUIMod.toggleBattlePartyCollapse(),
   togglePetMode: (idx) => battleUIMod.togglePetMode(idx),
   selectRowUnit: (idx) => battleUIMod.selectRowUnit(idx),
+  editCommandSlot: (idx) => battleUIMod.editCommandSlot(idx),
   closeMobilePartyCard: () => battleUIMod.closeMobilePartyCard(),
   onAttackAllyTargetChange: (ev, el) => battleUIMod.onAttackAllyTargetChange(el.value),
   onItemTargetChange: (ev, el) => battleUIMod.onItemTargetChange(el.value),

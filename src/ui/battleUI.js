@@ -292,18 +292,27 @@ export function selectRowUnit(rowIdx) {
     .filter(qIdx => qIdx !== -1);
   if (matchingIdxs.length > 0) {
     const allRowConfirmed = matchingIdxs.every(qIdx => rt.selectableQueue[qIdx]?.actionRef?.userConfirmed === true);
-    const curPos = matchingIdxs.indexOf(rt.currentSelectIdx);
-    const nextIdx = allRowConfirmed
-      ? matchingIdxs[0]
-      : ((curPos !== -1 && matchingIdxs.length > 1)
-        ? matchingIdxs[(curPos + 1) % matchingIdxs.length]
-        : matchingIdxs[0]);
-    rt.currentSelectIdx = nextIdx;
-    rt.attackTargetMode = 'enemy';
-    const selItem = rt.selectableQueue[rt.currentSelectIdx];
-    if (selItem?.actionRef && selItem.actionRef.userConfirmed === true) {
-      selItem.actionRef.userConfirmed = false;
+    if (allRowConfirmed) {
+      // 完成狀態點擊玩家卡：明確引導至右側分頁膠囊選擇修改對象，絕不暗中取消已確認指令
+      if (typeof closeCommandPopovers === 'function') closeCommandPopovers();
+      renderPartyPanel();
+      renderCommandDrawer();
+      const panel = typeof document !== 'undefined' ? document.getElementById('cmd-complete-panel') : null;
+      if (panel) {
+        panel.classList.remove('nudge-highlight');
+        void panel.offsetWidth;
+        panel.classList.add('nudge-highlight');
+        const firstPill = panel.querySelector('.cmd-edit-pill');
+        if (firstPill) firstPill.focus({ preventScroll: true });
+      }
+      syncBattleDescBar();
+      return;
     }
+    const unconfirmedIdxs = matchingIdxs.filter(qIdx => rt.selectableQueue[qIdx]?.actionRef?.userConfirmed !== true);
+    const pool = unconfirmedIdxs.length > 0 ? unconfirmedIdxs : matchingIdxs;
+    const curPos = pool.indexOf(rt.currentSelectIdx);
+    rt.currentSelectIdx = (curPos !== -1 && pool.length > 1) ? pool[(curPos + 1) % pool.length] : pool[0];
+    rt.attackTargetMode = 'enemy';
     if (typeof closeCommandPopovers === 'function') closeCommandPopovers();
     renderPartyPanel();
     renderCommandDrawer();
@@ -350,6 +359,78 @@ export function getSmartAttackAllyTargetId() {
   return (other || opts[0]).id;
 }
 
+export function areAllPlayerCommandsConfirmed() {
+  if (gameState.mode !== 'BATTLE' || rt.isExecuting) return false;
+  const q = rt.selectableQueue;
+  return Array.isArray(q) && q.length > 0 && q.every(it => it?.actionRef?.userConfirmed === true);
+}
+
+export function getCommandSlotShortLabel(item, qIdx) {
+  if (!item) return `槽位${qIdx + 1}`;
+  if (item.actionRef?.isPet) return item.unit?.name || '寵物';
+  const sameOwnerNonPet = (rt.selectableQueue || []).filter(q => q && q.rowIdx === item.rowIdx && !q.actionRef?.isPet);
+  if (sameOwnerNonPet.length > 1) {
+    const ord = sameOwnerNonPet.indexOf(item) + 1;
+    return `第${ord}動`;
+  }
+  return item.unit?.name || '玩家';
+}
+
+export function syncStartTurnButtonReadyState() {
+  if (typeof document === 'undefined') return false;
+  const ready = areAllPlayerCommandsConfirmed();
+  const btn = document.getElementById('start-turn-btn');
+  if (btn) btn.classList.toggle('is-ready', ready);
+  if (document.body) {
+    document.body.classList.toggle('reduced-motion', Boolean(gameState.settings?.reducedMotion));
+  }
+  return ready;
+}
+
+export function advanceToNextUnconfirmedSlot() {
+  const q = rt.selectableQueue || [];
+  const len = q.length;
+  let nextIdx = -1;
+  if (len > 0) {
+    for (let step = 1; step <= len; step++) {
+      const cand = (rt.currentSelectIdx + step) % len;
+      if (q[cand]?.actionRef?.userConfirmed !== true) {
+        nextIdx = cand;
+        break;
+      }
+    }
+  }
+  rt.attackTargetMode = 'enemy';
+  if (nextIdx !== -1) {
+    rt.currentSelectIdx = nextIdx;
+  } else if (typeof closeCommandPopovers === 'function') {
+    closeCommandPopovers();
+  }
+  syncStartTurnButtonReadyState();
+  renderPartyPanel();
+  renderCommandDrawer();
+  syncBattleDescBar();
+  renderTurnOrderTrack();
+  return nextIdx;
+}
+
+export function editCommandSlot(slotIdx) {
+  if (rt.isExecuting || gameState.mode !== 'BATTLE') return false;
+  const idx = Number(slotIdx);
+  const item = rt.selectableQueue?.[idx];
+  if (!item || !item.actionRef) return false;
+  if (typeof soundFX !== 'undefined' && soundFX.play) soundFX.play('ui');
+  rt.currentSelectIdx = idx;
+  rt.attackTargetMode = 'enemy';
+  item.actionRef.userConfirmed = false;
+  if (typeof closeCommandPopovers === 'function') closeCommandPopovers();
+  syncStartTurnButtonReadyState();
+  renderPartyPanel();
+  renderCommandDrawer();
+  syncBattleDescBar();
+  return true;
+}
+
 export function chooseBasicAttackAction() {
   const item = rt.selectableQueue[rt.currentSelectIdx];
   if (!item) return false;
@@ -386,11 +467,7 @@ export function chooseBasicAttackAction() {
     });
   }
 
-  rt.currentSelectIdx = (rt.currentSelectIdx + 1) % rt.selectableQueue.length;
-  rt.attackTargetMode = 'enemy';
-  renderPartyPanel();
-  renderCommandDrawer();
-  renderTurnOrderTrack();
+  advanceToNextUnconfirmedSlot();
   return true;
 }
 // 任務 2.6.3: 通用「🛡️ 防禦姿態」指令與 2/3 減傷計算
@@ -410,12 +487,8 @@ export function chooseGuardAction() {
     targetId: item.unit?.id || pOwner?.id || 'p1'
   });
 
-  rt.currentSelectIdx = (rt.currentSelectIdx + 1) % rt.selectableQueue.length;
-  rt.attackTargetMode = 'enemy';
   if (typeof closeCommandPopovers === 'function') closeCommandPopovers();
-  renderPartyPanel();
-  renderCommandDrawer();
-  renderTurnOrderTrack();
+  advanceToNextUnconfirmedSlot();
   return true;
 }
 
@@ -803,6 +876,49 @@ export function getSkillPreviewMeta(skill, targetEnemy, boostLv = 0) {
   return { totalHits, isWeak, canBreak };
 }
 export function renderCommandDrawer() {
+  const allConfirmed = areAllPlayerCommandsConfirmed();
+  syncStartTurnButtonReadyState();
+  const drawerEl = typeof document !== 'undefined' ? document.getElementById('command-drawer') : null;
+  const completePanel = typeof document !== 'undefined' ? document.getElementById('cmd-complete-panel') : null;
+  const headerEl = drawerEl?.querySelector('.drawer-header');
+  const tabsEl = typeof document !== 'undefined' ? document.getElementById('cmd-tabs') : null;
+  const miniEl = drawerEl?.querySelector('.cmd-target-mini');
+
+  if (allConfirmed && completePanel) {
+    const slots = rt.selectableQueue || [];
+    const summaryRowsHTML = slots.map((qItem, qIdx) => {
+      const slotName = getCommandSlotShortLabel(qItem, qIdx);
+      const preview = formatActionPreview(qItem.actionRef);
+      return `<div class="cmd-complete-row"><span class="cmd-complete-who">${slotName}：</span><span class="cmd-complete-act">${preview}</span></div>`;
+    }).join('');
+    const pillsHTML = slots.map((qItem, qIdx) => {
+      const slotName = getCommandSlotShortLabel(qItem, qIdx);
+      return `<button type="button" class="cmd-edit-pill ${qIdx === 0 ? 'active' : ''}" data-action="editCommandSlot" data-arg="${qIdx}" data-arg-type="number" data-desc-kind="edit_slot" data-desc-arg="${qIdx}">${slotName}</button>`;
+    }).join('');
+    completePanel.innerHTML = `
+      <div class="cmd-complete-head">
+        <span class="cmd-complete-title">✅ 指令完成</span>
+        <span class="player-ok-badge">OK!</span>
+      </div>
+      <div class="cmd-complete-list">${summaryRowsHTML}</div>
+      <div class="cmd-complete-hint">指令完成，可按「攻擊開始」；如要修改，請點選下方名稱。</div>
+      <div class="cmd-edit-pills" id="cmd-edit-pills">${pillsHTML}</div>
+    `;
+    completePanel.style.display = 'flex';
+    if (headerEl) headerEl.style.display = 'none';
+    if (tabsEl) tabsEl.style.display = 'none';
+    if (miniEl) miniEl.style.display = 'none';
+    if (drawerEl) drawerEl.classList.add('is-complete');
+    syncCommandPopoverUI();
+    return;
+  }
+
+  if (completePanel) completePanel.style.display = 'none';
+  if (headerEl) headerEl.style.display = '';
+  if (tabsEl) tabsEl.style.display = '';
+  if (miniEl) miniEl.style.display = '';
+  if (drawerEl) drawerEl.classList.remove('is-complete');
+
   const item = rt.selectableQueue[rt.currentSelectIdx];
   if (!item) return;
 
@@ -1024,11 +1140,7 @@ export function chooseSkill(skillIdx, explicitTargetId = null) {
     });
   }
 
-  rt.currentSelectIdx = (rt.currentSelectIdx + 1) % rt.selectableQueue.length;
-  rt.attackTargetMode = 'enemy';
-  renderPartyPanel();
-  renderCommandDrawer();
-  renderTurnOrderTrack();
+  advanceToNextUnconfirmedSlot();
 }
 
 export function chooseSealCardAction() {
@@ -1059,11 +1171,7 @@ export function chooseSealCardAction() {
     targetId: targetEnemy.id
   });
 
-  rt.currentSelectIdx = (rt.currentSelectIdx + 1) % rt.selectableQueue.length;
-  rt.attackTargetMode = 'enemy';
-  renderPartyPanel();
-  renderCommandDrawer();
-  renderTurnOrderTrack();
+  advanceToNextUnconfirmedSlot();
 }
 
 // Sprint 4 (Step 1): 隊友道具目標清單與智慧預選
@@ -1155,11 +1263,7 @@ export function chooseBattleItemAction(itemId, explicitTarget = false) {
   });
   showBanner(`🎒 已指定對【${chosenAlly ? chosenAlly.name : '隊友'}】使用【${def.name}】！`);
 
-  rt.currentSelectIdx = (rt.currentSelectIdx + 1) % rt.selectableQueue.length;
-  rt.attackTargetMode = 'enemy';
-  renderPartyPanel();
-  renderCommandDrawer();
-  renderTurnOrderTrack();
+  advanceToNextUnconfirmedSlot();
 }
 
 export function addBoost() {
@@ -1971,10 +2075,57 @@ export function spawnDamagePopup(pos3D, text, extraClass = '') {
   setTimeout(() => el.remove(), 1100);
 }
 
-export function showBanner(msg) {
-  const b = document.getElementById('battle-banner');
+let _bannerFadeTimer = null;
+let _bannerHideTimer = null;
+let _bannerSeq = 0;
+let _bannerLastDurationMs = 2200;
+
+export function getBannerState() {
+  const b = typeof document !== 'undefined' ? document.getElementById('battle-banner') : null;
+  return {
+    seq: _bannerSeq,
+    hasFadeTimer: Boolean(_bannerFadeTimer),
+    hasHideTimer: Boolean(_bannerHideTimer),
+    durationMs: _bannerLastDurationMs,
+    text: b ? b.innerText : '',
+    opacity: b ? b.style.opacity : '',
+    visibility: b ? b.style.visibility : ''
+  };
+}
+
+export function showBanner(msg, opts = {}) {
+  const b = typeof document !== 'undefined' ? document.getElementById('battle-banner') : null;
+  if (!b) return;
+  if (_bannerFadeTimer) { clearTimeout(_bannerFadeTimer); _bannerFadeTimer = null; }
+  if (_bannerHideTimer) { clearTimeout(_bannerHideTimer); _bannerHideTimer = null; }
+
+  const seq = ++_bannerSeq;
+  const durationMs = typeof opts === 'number'
+    ? Math.max(200, opts)
+    : Math.max(200, Number(opts?.durationMs ?? opts?.duration ?? 2200) || 2200);
+  _bannerLastDurationMs = durationMs;
+  const reducedMotion = Boolean(gameState.settings && gameState.settings.reducedMotion);
+  const fadeMs = reducedMotion ? 60 : 450;
+
   b.innerText = msg;
-  b.style.opacity = 1;
+  b.style.pointerEvents = 'none';
+  b.style.visibility = 'visible';
+  b.style.transition = `opacity ${fadeMs}ms ease`;
+  b.classList.remove('is-fading', 'is-hidden');
+  b.style.opacity = '1';
+
+  _bannerFadeTimer = setTimeout(() => {
+    _bannerFadeTimer = null;
+    if (seq !== _bannerSeq) return;
+    b.style.opacity = '0';
+    b.classList.add('is-fading');
+    _bannerHideTimer = setTimeout(() => {
+      _bannerHideTimer = null;
+      if (seq !== _bannerSeq) return;
+      b.style.visibility = 'hidden';
+      b.classList.add('is-hidden');
+    }, fadeMs);
+  }, durationMs);
 }
 
 
@@ -2008,6 +2159,10 @@ function _getCurrentActorContext() {
 }
 
 export function getDefaultBattleDesc() {
+  if (areAllPlayerCommandsConfirmed()) {
+    const names = (rt.selectableQueue || []).map((q, i) => getCommandSlotShortLabel(q, i)).join('／');
+    return { badge: '完成', text: `指令完成：按「攻擊開始」執行本回合，或點選${names || '角色'}修改。` };
+  }
   const { item, isPetTurn } = _getCurrentActorContext();
   const stage = (gameState.ui && Number(gameState.ui.cmdPopoverStage)) || 0;
   if (stage === 2) {
@@ -2024,6 +2179,13 @@ export function getDefaultBattleDesc() {
 
 export function formatBattleDesc(kind, arg = '') {
   const { item, isPetTurn, boostLv, targetEnemy } = _getCurrentActorContext();
+
+  if (kind === 'edit_slot') {
+    const qIdx = Number(arg);
+    const qItem = rt.selectableQueue?.[qIdx];
+    const slotName = getCommandSlotShortLabel(qItem, qIdx);
+    return { badge: '修改', text: `點選修改【${slotName}】的本回合指令（保留其他已確認指令）`, meta: '' };
+  }
 
   if (kind === 'tab') {
     if (arg === 'attack') {
@@ -2413,6 +2575,36 @@ export function initBattleDescBar() {
 
     const stage = (gameState.ui && Number(gameState.ui.cmdPopoverStage)) || 0;
     const ordersOpen = Boolean(gameState.ui && gameState.ui.battleOrdersOpen);
+
+    // 完成狀態：A/D 切換修改對象分頁、Space/Enter 進入該槽位修改（不執行回合、不取消全部）
+    if (!ordersOpen && areAllPlayerCommandsConfirmed()) {
+      const pills = Array.from(document.querySelectorAll('#cmd-edit-pills .cmd-edit-pill:not(:disabled)')).filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+      if (pills.length === 0) return;
+      if (isLeft || isRight || isUp || isDown) {
+        ev.preventDefault();
+        let curIdx = pills.indexOf(document.activeElement);
+        if (curIdx === -1) curIdx = pills.findIndex(p => p.classList.contains('active'));
+        const delta = (isRight || isDown) ? 1 : -1;
+        const nextIdx = curIdx === -1 ? 0 : (curIdx + delta + pills.length) % pills.length;
+        pills.forEach(p => p.classList.remove('active'));
+        pills[nextIdx].classList.add('active');
+        pills[nextIdx].focus({ preventScroll: true });
+        updateFromEl(pills[nextIdx]);
+        return;
+      }
+      if (isConfirm) {
+        ev.preventDefault();
+        const focused = pills.includes(document.activeElement)
+          ? document.activeElement
+          : (pills.find(p => p.classList.contains('active')) || pills[0]);
+        if (focused) focused.click();
+        return;
+      }
+      return;
+    }
 
     // E 鍵：循環切換 BP Boost 檔位 (0 -> 1 -> 2 -> 3 -> 0)
     if (isBoost) {

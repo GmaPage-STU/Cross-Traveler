@@ -13,7 +13,7 @@ import { decideAITeammateAction, formatActionPreview, getCaptainPlannedSealTarge
 import { assignEnemyRollCallLabels, clearBattleRollCall, dismissBattleSettlement, getBattleEntranceState, moveUnitToStagePos, showBattleSettlement, skipBattleEntrance, startBattleEntrance, updateBattleEntrance } from '../battle/combat.js';
 import { getBattleTransitionState } from '../battle/transition.js';
 import { runBalanceSim } from '../battle/sim.js';
-import { chooseBasicAttackAction, chooseGuardAction, closeCommandPopovers, confirmBattleOrderAction, confirmCommandTarget, formatBattleDesc, getActiveSkillEntries, getBattleDescMarqueeState, getBattleDescText, getPartyTargetOptions, getSkillPreviewMeta, openCommandTargetPicker, renderPartyPanel, selectRowUnit, setAttackTargetMode, setBoostLevel, setPreviewTarget, submitPlayerCommand, switchCommandTab, syncBattleDescBar } from '../ui/battleUI.js';
+import { areAllPlayerCommandsConfirmed, chooseBasicAttackAction, chooseGuardAction, closeCommandPopovers, confirmBattleOrderAction, confirmCommandTarget, editCommandSlot, formatBattleDesc, getActiveSkillEntries, getBannerState, getBattleDescMarqueeState, getBattleDescText, getDefaultBattleDesc, getPartyTargetOptions, getSkillPreviewMeta, openCommandTargetPicker, renderCommandDrawer, renderPartyPanel, selectRowUnit, setAttackTargetMode, setBoostLevel, setPreviewTarget, showBanner, submitPlayerCommand, switchCommandTab, syncBattleDescBar, syncStartTurnButtonReadyState } from '../ui/battleUI.js';
 import { OW_MAP_MODES, allocatePlayerStat, buyFromNpcShop, closeNpcDialog, continueFreeExploration, equipItem, getCarriedPetSlots, gmSkipCreation, gmSwitchPlayerJob, openNpcDialog, openOverworldMenu, openVictoryModal, resetDualBossChallenge, setBattleCameraEnabled, setReducedMotionEnabled, setBattleEntranceEnabled, setOverworldMapMode, setOverworldPartyView, CODEX_TABS, getCodexEntriesByTab, switchCodexTab, switchSettingsTab, useFieldBagItem } from '../ui/menus.js';
 
 export function runSmokeTest() {
@@ -1735,7 +1735,7 @@ export function runSmokeTest() {
           const noAiOkBadge = Array.from(rows).slice(1).every(r => !r.querySelector('.player-ok-badge'));
 
           // 修改玩家指令時 OK! 暫時消失；點一次「防禦」立即確認（無 Stage 1/2 浮窗）且 OK! 恢復
-          selectRowUnit(0);
+          editCommandSlot(0);
           const okClearedOnEdit = !document.querySelector('#party-panel .party-row .player-ok-badge');
           switchCommandTab('guard');
           const oneClickDefendOk = Boolean(
@@ -1746,7 +1746,7 @@ export function runSmokeTest() {
           );
 
           // 5. 道具單一扁平清單：無分類標題、無對象下拉選單、數量 0 停用、消耗品進我方、封印卡進敵方
-          selectRowUnit(0);
+          editCommandSlot(0);
           gameState.inventory.potion = 0;
           gameState.sealCards = 2;
           switchCommandTab('item');
@@ -1802,6 +1802,128 @@ export function runSmokeTest() {
         return playerAtkRenameOk && petBasicOk && flowOk;
       })(),
       detail: '玩家/寵物普攻直達敵我目標與 basicAttack 啟用、水龍蜥攻擊非護衛、一鍵防禦、單一扁平道具清單（0 停用）、OK! 徽章與戰鬥金幣條全部 PASS'
+    },
+    {
+      name: '35. 戰鬥 UX 微修：橫額淡出計時與重置、指令完成不回頭、完成摘要＋分頁修改單槽保留他槽、is-ready 發光開關驗證',
+      pass: (() => {
+        const p1 = rt.partyState?.[0];
+        if (!p1 || !p1.pet) return false;
+
+        // 1. 橫額自然淡出計時＋新訊息重置舊 timer（支援自訂 durationMs）
+        showBanner('測試橫額 A');
+        const bs1 = getBannerState();
+        showBanner('測試橫額 B', { durationMs: 3000 });
+        const bs2 = getBannerState();
+        const bannerOk = Boolean(
+          bs1.hasFadeTimer && bs1.durationMs === 2200 &&
+          bs2.seq === bs1.seq + 1 && bs2.hasFadeTimer && bs2.durationMs === 3000 &&
+          bs2.text === '測試橫額 B' && bs2.opacity === '1' && bs2.visibility === 'visible'
+        );
+
+        const prevMode = gameState.mode;
+        const prevExec = rt.isExecuting;
+        const prevQueue = rt.selectableQueue;
+        const prevIdx = rt.currentSelectIdx;
+        const prevEnemies = rt.enemyState;
+        const prevTargetId = rt.currentTargetId;
+        const prevP1Acts = p1.plannedActions;
+        const prevPetAct = p1.pet.plannedAction;
+        let flowOk = false;
+
+        try {
+          gameState.mode = 'BATTLE';
+          rt.isExecuting = false;
+          const mockE = [
+            { id: 'u35_e1', spriteId: 'e3', name: '遺跡武裝骸骨 A', baseName: '遺跡武裝骸骨', letterSuffix: 'A', hp: 80, maxHp: 100, shield: 3, maxShield: 3, broken: false, isBoss: false, weaknesses: ['sword'], statuses: {} }
+          ];
+          rt.enemyState = mockE;
+          rt.currentTargetId = 'u35_e1';
+          const p1Atk = p1.skills.find(s => s.id === 's_atk') || p1.skills[0];
+          const petBasic = getUnitBasicAttack(p1.pet);
+          p1.plannedActions = [{ actor: p1, isPet: false, skill: p1Atk, targetId: 'u35_e1', userConfirmed: false }];
+          p1.pet.plannedAction = { actor: p1.pet, owner: p1, isPet: true, skill: petBasic, targetId: 'u35_e1', userConfirmed: false };
+          rt.selectableQueue = [
+            { rowIdx: 0, unit: p1, actionRef: p1.plannedActions[0], title: `👑 ${p1.name} [主控]` },
+            { rowIdx: 0, unit: p1.pet, actionRef: p1.pet.plannedAction, title: `🐾 ${p1.pet.name} [主控寵物]` }
+          ];
+          rt.currentSelectIdx = 0;
+          closeCommandPopovers();
+          renderPartyPanel();
+          renderCommandDrawer();
+
+          const startBtn = document.getElementById('start-turn-btn');
+          const notReadyInitial = !areAllPlayerCommandsConfirmed() && !startBtn?.classList.contains('is-ready');
+
+          // 確認玩家槽位 -> 自動跳去未確認的寵物槽位 (idx 1)，尚未完成
+          switchCommandTab('attack');
+          confirmCommandTarget('u35_e1');
+          const movedToPet = rt.currentSelectIdx === 1 && !areAllPlayerCommandsConfirmed() && !startBtn?.classList.contains('is-ready');
+
+          // 確認寵物槽位 -> 進入完成狀態，不 wrap 回 0、不清除 userConfirmed、顯示完成摘要＋OK!＋is-ready
+          switchCommandTab('guard');
+          const completePanel = document.getElementById('cmd-complete-panel');
+          const pills = completePanel?.querySelectorAll('.cmd-edit-pill') || [];
+          const p1CmdTxt = document.querySelector('#party-panel .party-row .cmd-preview-txt')?.textContent || '';
+          const completeOk = Boolean(
+            areAllPlayerCommandsConfirmed() &&
+            rt.currentSelectIdx === 1 &&
+            p1.plannedActions[0].userConfirmed === true &&
+            p1.pet.plannedAction.userConfirmed === true &&
+            completePanel && completePanel.style.display !== 'none' &&
+            pills.length === 2 &&
+            document.querySelector('#party-panel .party-row .player-ok-badge') &&
+            !p1CmdTxt.includes('思考中') &&
+            getDefaultBattleDesc().text.includes('指令完成') &&
+            startBtn?.classList.contains('is-ready')
+          );
+
+          // 完成狀態點擊底部玩家卡：絕不暗中取消已確認指令
+          selectRowUnit(0);
+          const cardClickNoSilentCancel = areAllPlayerCommandsConfirmed() &&
+            p1.plannedActions[0].userConfirmed === true &&
+            p1.pet.plannedAction.userConfirmed === true;
+
+          // 點擊分頁膠囊修改單一槽位 (idx 0)：僅取消槽位 0，保留寵物防禦、暫停 is-ready 與 OK!
+          editCommandSlot(0);
+          const editSingleSlotOk = Boolean(
+            rt.currentSelectIdx === 0 &&
+            p1.plannedActions[0].userConfirmed === false &&
+            p1.pet.plannedAction.userConfirmed === true &&
+            p1.pet.plannedAction.skill?.isGuard === true &&
+            !areAllPlayerCommandsConfirmed() &&
+            !startBtn?.classList.contains('is-ready') &&
+            !document.querySelector('#party-panel .party-row .player-ok-badge')
+          );
+
+          // 重新確認槽位 0 後立即回到完成摘要，保留寵物防禦並恢復 OK! 與 is-ready
+          switchCommandTab('guard');
+          const reconfirmedOk = Boolean(
+            areAllPlayerCommandsConfirmed() &&
+            p1.plannedActions[0].skill?.isGuard === true &&
+            p1.pet.plannedAction.skill?.isGuard === true &&
+            startBtn?.classList.contains('is-ready') &&
+            document.querySelector('#party-panel .party-row .player-ok-badge')
+          );
+
+          flowOk = notReadyInitial && movedToPet && completeOk && cardClickNoSilentCancel && editSingleSlotOk && reconfirmedOk;
+        } finally {
+          gameState.mode = prevMode;
+          rt.isExecuting = prevExec;
+          rt.selectableQueue = prevQueue;
+          rt.currentSelectIdx = prevIdx;
+          rt.enemyState = prevEnemies;
+          rt.currentTargetId = prevTargetId;
+          p1.plannedActions = prevP1Acts;
+          p1.pet.plannedAction = prevPetAct;
+          closeCommandPopovers();
+          syncStartTurnButtonReadyState();
+          renderPartyPanel();
+          renderCommandDrawer();
+        }
+
+        return bannerOk && flowOk;
+      })(),
+      detail: '橫額 2.2s/0.45s 淡出與新訊息重置、全部確認不 wrap 進完成摘要、點分頁只改單槽保留他槽、is-ready 流光開關全部 PASS'
     }
   ];
 

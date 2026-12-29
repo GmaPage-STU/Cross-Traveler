@@ -2992,6 +2992,9 @@ export function toggleBattleCameraEnabled() {
 export function setReducedMotionEnabled(flag) {
   const s = ensureGameSettings();
   s.reducedMotion = Boolean(flag);
+  if (typeof document !== 'undefined' && document.body) {
+    document.body.classList.toggle('reduced-motion', s.reducedMotion);
+  }
   if (typeof renderSettingsModal === 'function') renderSettingsModal();
   return s.reducedMotion;
 }
