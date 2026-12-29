@@ -129,34 +129,34 @@ export const GAME_DATA = {
   // 6. 雙區域 6 組戰鬥敵方編組（統一由五圍 baseStats + hpScale 換算 7 項衍生能力）
   formations: {
     patrol_cactus: [
-      { id: 'e2_a', spriteId: 'e2', templateKey: 'e2', raceId: 'cactus', lv: 1, baseStats: { vit: 22, str: 21, tgh: 18, spd: 28, mag: 8 }, hpScale: 2.66, name: '劇毒仙人掌怪 A', isBoss: false, hp: 275, maxHp: 275, shield: 5, maxShield: 5, broken: false, charging: false, agi: 11, scale: 1.55, pos: [-5.1, 0, -2.1], innateCrystal: { earth: 8, water: 2 }, crystal: { earth: 8, water: 2 }, weaknesses: ['axe', 'fire', 'wind'], goldReward: 75, expReward: 55 },
-      { id: 'e2_b', spriteId: 'e2', templateKey: 'e2', raceId: 'cactus', lv: 1, baseStats: { vit: 22, str: 21, tgh: 18, spd: 26, mag: 8 }, hpScale: 2.67, name: '劇毒仙人掌怪 B', isBoss: false, hp: 274, maxHp: 274, shield: 5, maxShield: 5, broken: false, charging: false, agi: 11, scale: 1.55, pos: [-2.3, 0, -1.7], innateCrystal: { earth: 8, water: 2 }, crystal: { earth: 8, water: 2 }, weaknesses: ['axe', 'fire', 'wind'], goldReward: 75, expReward: 55 },
-      { id: 'e3_a', spriteId: 'e3', templateKey: 'e3', raceId: 'skeleton', lv: 1, baseStats: { vit: 27, str: 22, tgh: 22, spd: 25, mag: 4 }, hpScale: 2.57, name: '遺跡武裝骸骨', isBoss: false, hp: 300, maxHp: 300, shield: 6, maxShield: 6, broken: false, charging: false, agi: 11, scale: 1.65, pos: [-3.9, 0, 1.0], innateCrystal: { water: 7, earth: 3 }, crystal: { water: 7, earth: 3 }, weaknesses: ['sword', 'earth', 'staff'], goldReward: 85, expReward: 65 }
+      { id: 'e2_a', spriteId: 'e2', templateKey: 'e2', raceId: 'cactus', lv: 1, baseStats: { vit: 22, str: 21, tgh: 18, spd: 28, mag: 8 }, hpScale: 2.66, name: '劇毒仙人掌怪 A', isBoss: false, hp: 275, maxHp: 275, shield: 5, maxShield: 5, broken: false, charging: false, agi: 11, scale: 1.55, pos: [-3.7, 0, -2.0], battlePosition: { row: 'front', col: 1 }, innateCrystal: { earth: 8, water: 2 }, crystal: { earth: 8, water: 2 }, weaknesses: ['axe', 'fire', 'wind'], goldReward: 75, expReward: 55 },
+      { id: 'e2_b', spriteId: 'e2', templateKey: 'e2', raceId: 'cactus', lv: 1, baseStats: { vit: 22, str: 21, tgh: 18, spd: 26, mag: 8 }, hpScale: 2.67, name: '劇毒仙人掌怪 B', isBoss: false, hp: 274, maxHp: 274, shield: 5, maxShield: 5, broken: false, charging: false, agi: 11, scale: 1.55, pos: [-2.7, 0, 1.2], battlePosition: { row: 'front', col: 3 }, innateCrystal: { earth: 8, water: 2 }, crystal: { earth: 8, water: 2 }, weaknesses: ['axe', 'fire', 'wind'], goldReward: 75, expReward: 55 },
+      { id: 'e3_a', spriteId: 'e3', templateKey: 'e3', raceId: 'skeleton', lv: 1, baseStats: { vit: 27, str: 22, tgh: 22, spd: 25, mag: 4 }, hpScale: 2.57, name: '遺跡武裝骸骨', isBoss: false, hp: 300, maxHp: 300, shield: 6, maxShield: 6, broken: false, charging: false, agi: 11, scale: 1.65, pos: [-5.0, 0, -0.3], battlePosition: { row: 'back', col: 2 }, innateCrystal: { water: 7, earth: 3 }, crystal: { water: 7, earth: 3 }, weaknesses: ['sword', 'earth', 'staff'], goldReward: 85, expReward: 65 }
     ],
     patrol_skeleton: [
-      { id: 'e3_a', spriteId: 'e3', templateKey: 'e3', raceId: 'skeleton', lv: 1, baseStats: { vit: 27, str: 22, tgh: 22, spd: 26, mag: 4 }, hpScale: 2.35, name: '遺跡武裝骸骨 A', isBoss: false, hp: 274, maxHp: 274, shield: 6, maxShield: 6, broken: false, charging: false, agi: 11, scale: 1.65, pos: [-5.1, 0, -2.1], innateCrystal: { water: 7, earth: 3 }, crystal: { water: 7, earth: 3 }, weaknesses: ['sword', 'earth', 'staff'], goldReward: 90, expReward: 68 },
-      { id: 'e3_b', spriteId: 'e3', templateKey: 'e3', raceId: 'skeleton', lv: 1, baseStats: { vit: 27, str: 22, tgh: 22, spd: 25, mag: 4 }, hpScale: 2.36, name: '遺跡武裝骸骨 B', isBoss: false, hp: 275, maxHp: 275, shield: 6, maxShield: 6, broken: false, charging: false, agi: 11, scale: 1.65, pos: [-2.3, 0, -1.7], innateCrystal: { water: 7, earth: 3 }, crystal: { water: 7, earth: 3 }, weaknesses: ['sword', 'earth', 'staff'], goldReward: 90, expReward: 68 },
-      { id: 'e2_a', spriteId: 'e2', templateKey: 'e2', raceId: 'cactus', lv: 1, baseStats: { vit: 22, str: 21, tgh: 18, spd: 28, mag: 8 }, hpScale: 2.42, name: '劇毒仙人掌怪', isBoss: false, hp: 250, maxHp: 250, shield: 5, maxShield: 5, broken: false, charging: false, agi: 11, scale: 1.55, pos: [-3.9, 0, 1.0], innateCrystal: { earth: 8, water: 2 }, crystal: { earth: 8, water: 2 }, weaknesses: ['axe', 'fire', 'wind'], goldReward: 75, expReward: 55 }
+      { id: 'e3_a', spriteId: 'e3', templateKey: 'e3', raceId: 'skeleton', lv: 1, baseStats: { vit: 27, str: 22, tgh: 22, spd: 26, mag: 4 }, hpScale: 2.35, name: '遺跡武裝骸骨 A', isBoss: false, hp: 274, maxHp: 274, shield: 6, maxShield: 6, broken: false, charging: false, agi: 11, scale: 1.65, pos: [-3.7, 0, -2.0], battlePosition: { row: 'front', col: 1 }, innateCrystal: { water: 7, earth: 3 }, crystal: { water: 7, earth: 3 }, weaknesses: ['sword', 'earth', 'staff'], goldReward: 90, expReward: 68 },
+      { id: 'e3_b', spriteId: 'e3', templateKey: 'e3', raceId: 'skeleton', lv: 1, baseStats: { vit: 27, str: 22, tgh: 22, spd: 25, mag: 4 }, hpScale: 2.36, name: '遺跡武裝骸骨 B', isBoss: false, hp: 275, maxHp: 275, shield: 6, maxShield: 6, broken: false, charging: false, agi: 11, scale: 1.65, pos: [-2.7, 0, 1.2], battlePosition: { row: 'front', col: 3 }, innateCrystal: { water: 7, earth: 3 }, crystal: { water: 7, earth: 3 }, weaknesses: ['sword', 'earth', 'staff'], goldReward: 90, expReward: 68 },
+      { id: 'e2_a', spriteId: 'e2', templateKey: 'e2', raceId: 'cactus', lv: 1, baseStats: { vit: 22, str: 21, tgh: 18, spd: 28, mag: 8 }, hpScale: 2.42, name: '劇毒仙人掌怪', isBoss: false, hp: 250, maxHp: 250, shield: 5, maxShield: 5, broken: false, charging: false, agi: 11, scale: 1.55, pos: [-5.0, 0, -0.3], battlePosition: { row: 'back', col: 2 }, innateCrystal: { earth: 8, water: 2 }, crystal: { earth: 8, water: 2 }, weaknesses: ['axe', 'fire', 'wind'], goldReward: 75, expReward: 55 }
     ],
     boss_sand: [
-      { id: 'e1', spriteId: 'e1', templateKey: 'e1', raceId: 'sand_boss', lv: 1, baseStats: { vit: 38, str: 34, tgh: 30, spd: 20, mag: 18 }, hpScale: 10.88, name: '荒漠狂暴沙魔 (BOSS)', isBoss: true, hp: 1680, maxHp: 1680, shield: 12, maxShield: 12, broken: false, charging: false, agi: 10, scale: 2.45, pos: [-4.7, 0, -0.6], innateCrystal: { fire: 7, earth: 3 }, crystal: { fire: 7, earth: 3 }, weaknesses: ['sword', 'water', 'bow', 'axe'], goldReward: 260, expReward: 160 },
-      { id: 'e2', spriteId: 'e2', templateKey: 'e2', raceId: 'cactus', lv: 1, baseStats: { vit: 22, str: 21, tgh: 18, spd: 26, mag: 8 }, hpScale: 2.24, name: '劇毒仙人掌怪 A', isBoss: false, hp: 230, maxHp: 230, shield: 4, maxShield: 4, broken: false, charging: false, agi: 11, scale: 1.55, pos: [-1.5, 0, -2.4], innateCrystal: { earth: 8, water: 2 }, crystal: { earth: 8, water: 2 }, weaknesses: ['axe', 'fire', 'wind'], goldReward: 75, expReward: 55 },
-      { id: 'e3', spriteId: 'e3', templateKey: 'e3', raceId: 'skeleton', lv: 1, baseStats: { vit: 27, str: 22, tgh: 22, spd: 24, mag: 4 }, hpScale: 2.15, name: '遺跡武裝骸骨 B', isBoss: false, hp: 250, maxHp: 250, shield: 5, maxShield: 5, broken: false, charging: false, agi: 10, scale: 1.65, pos: [-1.9, 0, 0.9], innateCrystal: { water: 7, earth: 3 }, crystal: { water: 7, earth: 3 }, weaknesses: ['sword', 'earth', 'staff'], goldReward: 85, expReward: 65 }
+      { id: 'e1', spriteId: 'e1', templateKey: 'e1', raceId: 'sand_boss', lv: 1, baseStats: { vit: 38, str: 34, tgh: 30, spd: 20, mag: 18 }, hpScale: 10.88, name: '荒漠狂暴沙魔 (BOSS)', isBoss: true, hp: 1680, maxHp: 1680, shield: 12, maxShield: 12, broken: false, charging: false, agi: 10, scale: 2.45, pos: [-4.9, 0, -0.5], battlePosition: { row: 'back', col: 2 }, innateCrystal: { fire: 7, earth: 3 }, crystal: { fire: 7, earth: 3 }, weaknesses: ['sword', 'water', 'bow', 'axe'], goldReward: 260, expReward: 160 },
+      { id: 'e2', spriteId: 'e2', templateKey: 'e2', raceId: 'cactus', lv: 1, baseStats: { vit: 22, str: 21, tgh: 18, spd: 26, mag: 8 }, hpScale: 2.24, name: '劇毒仙人掌怪 A', isBoss: false, hp: 230, maxHp: 230, shield: 4, maxShield: 4, broken: false, charging: false, agi: 11, scale: 1.55, pos: [-3.4, 0, -2.0], battlePosition: { row: 'front', col: 1 }, innateCrystal: { earth: 8, water: 2 }, crystal: { earth: 8, water: 2 }, weaknesses: ['axe', 'fire', 'wind'], goldReward: 75, expReward: 55 },
+      { id: 'e3', spriteId: 'e3', templateKey: 'e3', raceId: 'skeleton', lv: 1, baseStats: { vit: 27, str: 22, tgh: 22, spd: 24, mag: 4 }, hpScale: 2.15, name: '遺跡武裝骸骨 B', isBoss: false, hp: 250, maxHp: 250, shield: 5, maxShield: 5, broken: false, charging: false, agi: 10, scale: 1.65, pos: [-2.8, 0, 1.2], battlePosition: { row: 'front', col: 3 }, innateCrystal: { water: 7, earth: 3 }, crystal: { water: 7, earth: 3 }, weaknesses: ['sword', 'earth', 'staff'], goldReward: 85, expReward: 65 }
     ],
     patrol_wraith: [
-      { id: 'e4_a', spriteId: 'e4', templateKey: 'e4', raceId: 'wraith', lv: 1, baseStats: { vit: 20, str: 22, tgh: 16, spd: 28, mag: 20 }, hpScale: 2.85, name: '暗影幽靈 A', isBoss: false, hp: 285, maxHp: 285, shield: 5, maxShield: 5, broken: false, charging: false, agi: 11, scale: 1.58, pos: [-5.1, 0, -2.1], innateCrystal: { wind: 6, water: 4 }, crystal: { wind: 6, water: 4 }, weaknesses: ['fire', 'bow', 'sword'], goldReward: 105, expReward: 85 },
-      { id: 'e4_b', spriteId: 'e4', templateKey: 'e4', raceId: 'wraith', lv: 1, baseStats: { vit: 20, str: 22, tgh: 16, spd: 26, mag: 20 }, hpScale: 2.86, name: '暗影幽靈 B', isBoss: false, hp: 285, maxHp: 285, shield: 5, maxShield: 5, broken: false, charging: false, agi: 11, scale: 1.58, pos: [-2.3, 0, -1.7], innateCrystal: { wind: 6, water: 4 }, crystal: { wind: 6, water: 4 }, weaknesses: ['fire', 'bow', 'sword'], goldReward: 105, expReward: 85 },
-      { id: 'e5_a', spriteId: 'e5', templateKey: 'e5', raceId: 'golem', lv: 1, baseStats: { vit: 34, str: 28, tgh: 30, spd: 12, mag: 4 }, hpScale: 2.50, name: '古代石魔像', isBoss: false, hp: 345, maxHp: 345, shield: 6, maxShield: 6, broken: false, charging: false, agi: 8, scale: 1.88, pos: [-3.9, 0, 1.0], innateCrystal: { earth: 9, fire: 1 }, crystal: { earth: 9, fire: 1 }, weaknesses: ['axe', 'water', 'wind'], goldReward: 125, expReward: 95 }
+      { id: 'e4_a', spriteId: 'e4', templateKey: 'e4', raceId: 'wraith', lv: 1, baseStats: { vit: 20, str: 22, tgh: 16, spd: 28, mag: 20 }, hpScale: 2.85, name: '暗影幽靈 A', isBoss: false, hp: 285, maxHp: 285, shield: 5, maxShield: 5, broken: false, charging: false, agi: 11, scale: 1.58, pos: [-3.7, 0, -2.0], battlePosition: { row: 'front', col: 1 }, innateCrystal: { wind: 6, water: 4 }, crystal: { wind: 6, water: 4 }, weaknesses: ['fire', 'bow', 'sword'], goldReward: 105, expReward: 85 },
+      { id: 'e4_b', spriteId: 'e4', templateKey: 'e4', raceId: 'wraith', lv: 1, baseStats: { vit: 20, str: 22, tgh: 16, spd: 26, mag: 20 }, hpScale: 2.86, name: '暗影幽靈 B', isBoss: false, hp: 285, maxHp: 285, shield: 5, maxShield: 5, broken: false, charging: false, agi: 11, scale: 1.58, pos: [-2.7, 0, 1.2], battlePosition: { row: 'front', col: 3 }, innateCrystal: { wind: 6, water: 4 }, crystal: { wind: 6, water: 4 }, weaknesses: ['fire', 'bow', 'sword'], goldReward: 105, expReward: 85 },
+      { id: 'e5_a', spriteId: 'e5', templateKey: 'e5', raceId: 'golem', lv: 1, baseStats: { vit: 34, str: 28, tgh: 30, spd: 12, mag: 4 }, hpScale: 2.50, name: '古代石魔像', isBoss: false, hp: 345, maxHp: 345, shield: 6, maxShield: 6, broken: false, charging: false, agi: 8, scale: 1.88, pos: [-5.0, 0, -0.3], battlePosition: { row: 'back', col: 2 }, innateCrystal: { earth: 9, fire: 1 }, crystal: { earth: 9, fire: 1 }, weaknesses: ['axe', 'water', 'wind'], goldReward: 125, expReward: 95 }
     ],
     patrol_golem: [
-      { id: 'e5_a', spriteId: 'e5', templateKey: 'e5', raceId: 'golem', lv: 1, baseStats: { vit: 34, str: 28, tgh: 30, spd: 13, mag: 4 }, hpScale: 2.60, name: '古代石魔像 A', isBoss: false, hp: 359, maxHp: 359, shield: 6, maxShield: 6, broken: false, charging: false, agi: 8, scale: 1.88, pos: [-5.1, 0, -2.1], innateCrystal: { earth: 9, fire: 1 }, crystal: { earth: 9, fire: 1 }, weaknesses: ['axe', 'water', 'wind'], goldReward: 125, expReward: 95 },
-      { id: 'e5_b', spriteId: 'e5', templateKey: 'e5', raceId: 'golem', lv: 1, baseStats: { vit: 34, str: 28, tgh: 30, spd: 11, mag: 4 }, hpScale: 2.61, name: '古代石魔像 B', isBoss: false, hp: 360, maxHp: 360, shield: 6, maxShield: 6, broken: false, charging: false, agi: 8, scale: 1.88, pos: [-2.3, 0, -1.7], innateCrystal: { earth: 9, fire: 1 }, crystal: { earth: 9, fire: 1 }, weaknesses: ['axe', 'water', 'wind'], goldReward: 125, expReward: 95 },
-      { id: 'e4_a', spriteId: 'e4', templateKey: 'e4', raceId: 'wraith', lv: 1, baseStats: { vit: 20, str: 22, tgh: 16, spd: 28, mag: 20 }, hpScale: 2.90, name: '暗影幽靈', isBoss: false, hp: 290, maxHp: 290, shield: 5, maxShield: 5, broken: false, charging: false, agi: 11, scale: 1.58, pos: [-3.9, 0, 1.0], innateCrystal: { wind: 6, water: 4 }, crystal: { wind: 6, water: 4 }, weaknesses: ['fire', 'bow', 'sword'], goldReward: 105, expReward: 85 }
+      { id: 'e5_a', spriteId: 'e5', templateKey: 'e5', raceId: 'golem', lv: 1, baseStats: { vit: 34, str: 28, tgh: 30, spd: 13, mag: 4 }, hpScale: 2.60, name: '古代石魔像 A', isBoss: false, hp: 359, maxHp: 359, shield: 6, maxShield: 6, broken: false, charging: false, agi: 8, scale: 1.88, pos: [-3.7, 0, -2.0], battlePosition: { row: 'front', col: 1 }, innateCrystal: { earth: 9, fire: 1 }, crystal: { earth: 9, fire: 1 }, weaknesses: ['axe', 'water', 'wind'], goldReward: 125, expReward: 95 },
+      { id: 'e5_b', spriteId: 'e5', templateKey: 'e5', raceId: 'golem', lv: 1, baseStats: { vit: 34, str: 28, tgh: 30, spd: 11, mag: 4 }, hpScale: 2.61, name: '古代石魔像 B', isBoss: false, hp: 360, maxHp: 360, shield: 6, maxShield: 6, broken: false, charging: false, agi: 8, scale: 1.88, pos: [-2.7, 0, 1.2], battlePosition: { row: 'front', col: 3 }, innateCrystal: { earth: 9, fire: 1 }, crystal: { earth: 9, fire: 1 }, weaknesses: ['axe', 'water', 'wind'], goldReward: 125, expReward: 95 },
+      { id: 'e4_a', spriteId: 'e4', templateKey: 'e4', raceId: 'wraith', lv: 1, baseStats: { vit: 20, str: 22, tgh: 16, spd: 28, mag: 20 }, hpScale: 2.90, name: '暗影幽靈', isBoss: false, hp: 290, maxHp: 290, shield: 5, maxShield: 5, broken: false, charging: false, agi: 11, scale: 1.58, pos: [-5.0, 0, -0.3], battlePosition: { row: 'back', col: 2 }, innateCrystal: { wind: 6, water: 4 }, crystal: { wind: 6, water: 4 }, weaknesses: ['fire', 'bow', 'sword'], goldReward: 105, expReward: 85 }
     ],
     boss_pharaoh: [
-      { id: 'e6', spriteId: 'e6', templateKey: 'e6', raceId: 'pharaoh', lv: 1, baseStats: { vit: 34, str: 24, tgh: 26, spd: 23, mag: 36 }, hpScale: 7.43, name: '遺跡暗黑法老 (BOSS)', isBoss: true, hp: 1060, maxHp: 1060, shield: 10, maxShield: 10, broken: false, charging: false, agi: 11, scale: 2.55, pos: [-4.7, 0, -0.6], innateCrystal: { water: 5, wind: 5 }, crystal: { water: 5, wind: 5 }, weaknesses: ['sword', 'earth', 'fire', 'bow'], goldReward: 380, expReward: 240 },
-      { id: 'e4', spriteId: 'e4', templateKey: 'e4', raceId: 'wraith', lv: 1, baseStats: { vit: 20, str: 22, tgh: 16, spd: 28, mag: 20 }, hpScale: 2.00, name: '法老侍從・暗影幽靈', isBoss: false, hp: 200, maxHp: 200, shield: 5, maxShield: 5, broken: false, charging: false, agi: 11, scale: 1.6, pos: [-1.5, 0, -2.4], innateCrystal: { wind: 6, water: 4 }, crystal: { wind: 6, water: 4 }, weaknesses: ['fire', 'bow', 'sword'], goldReward: 105, expReward: 85 },
-      { id: 'e5', spriteId: 'e5', templateKey: 'e5', raceId: 'golem', lv: 1, baseStats: { vit: 34, str: 28, tgh: 30, spd: 13, mag: 4 }, hpScale: 1.74, name: '法老護衛・古代石魔像', isBoss: false, hp: 240, maxHp: 240, shield: 6, maxShield: 6, broken: false, charging: false, agi: 8, scale: 1.88, pos: [-1.9, 0, 0.9], innateCrystal: { earth: 9, fire: 1 }, crystal: { earth: 9, fire: 1 }, weaknesses: ['axe', 'water', 'wind'], goldReward: 125, expReward: 95 }
+      { id: 'e6', spriteId: 'e6', templateKey: 'e6', raceId: 'pharaoh', lv: 1, baseStats: { vit: 34, str: 24, tgh: 26, spd: 23, mag: 36 }, hpScale: 7.43, name: '遺跡暗黑法老 (BOSS)', isBoss: true, hp: 1060, maxHp: 1060, shield: 10, maxShield: 10, broken: false, charging: false, agi: 11, scale: 2.55, pos: [-4.9, 0, -0.5], battlePosition: { row: 'back', col: 2 }, innateCrystal: { water: 5, wind: 5 }, crystal: { water: 5, wind: 5 }, weaknesses: ['sword', 'earth', 'fire', 'bow'], goldReward: 380, expReward: 240 },
+      { id: 'e4', spriteId: 'e4', templateKey: 'e4', raceId: 'wraith', lv: 1, baseStats: { vit: 20, str: 22, tgh: 16, spd: 28, mag: 20 }, hpScale: 2.00, name: '法老侍從・暗影幽靈', isBoss: false, hp: 200, maxHp: 200, shield: 5, maxShield: 5, broken: false, charging: false, agi: 11, scale: 1.6, pos: [-3.4, 0, -2.0], battlePosition: { row: 'front', col: 1 }, innateCrystal: { wind: 6, water: 4 }, crystal: { wind: 6, water: 4 }, weaknesses: ['fire', 'bow', 'sword'], goldReward: 105, expReward: 85 },
+      { id: 'e5', spriteId: 'e5', templateKey: 'e5', raceId: 'golem', lv: 1, baseStats: { vit: 34, str: 28, tgh: 30, spd: 13, mag: 4 }, hpScale: 1.74, name: '法老護衛・古代石魔像', isBoss: false, hp: 240, maxHp: 240, shield: 6, maxShield: 6, broken: false, charging: false, agi: 8, scale: 1.88, pos: [-2.8, 0, 1.2], battlePosition: { row: 'front', col: 3 }, innateCrystal: { earth: 9, fire: 1 }, crystal: { earth: 9, fire: 1 }, weaknesses: ['axe', 'water', 'wind'], goldReward: 125, expReward: 95 }
     ]
   },
 
@@ -167,9 +167,10 @@ export const GAME_DATA = {
       baseStats: { vit: 20, str: 21, tgh: 18, spd: 21, mag: 7 },
       innateCrystal: { earth: 8, water: 2 }, crystal: { earth: 8, water: 2 }, lv: 1, exp: 0, nextExp: 100, atkMult: 0.99, loyalty: 72, releaseGold: 65,
       hp: 97, maxHp: 97, mp: 12, maxMp: 12, agi: 9,
+      basicAttack: { id: 'basic_attack', name: '攻擊', majorClass: 'physical', category: 'attack', subCategory: null, range: 'ranged', type: 'bow', weaknessType: 'bow', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', mp: 0, hits: 1, mult: 1.0, durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal' },
       skills: [
-        { id: 'ps_needle', name: '毒針連射', mp: 0, type: 'bow', hits: 2, mult: 0.72, vfx: 'multishot', desc: '2 段弓系毒針，擅長破盾' },
-        { id: 'ps_thorn', name: '大地刺擊', mp: 1, type: 'earth', hits: 1, mult: 1.28, vfx: 'qiankun', desc: '地屬性重擊，可觸發人寵合擊' }
+        { id: 'ps_needle', name: '毒針連射', mp: 0, type: 'bow', weaknessType: 'bow', majorClass: 'physical', category: 'attack', subCategory: null, range: 'ranged', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal', statusEffect: { key: 'poison', chance: 0.28, turns: 3 }, hits: 2, mult: 0.72, vfx: 'multishot', desc: '2 段弓系毒針，擅長破盾' },
+        { id: 'ps_thorn', name: '大地刺擊', mp: 1, type: 'earth', weaknessType: 'earth', majorClass: 'physical', category: 'attack', subCategory: null, range: 'melee', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal', hits: 1, mult: 1.28, vfx: 'qiankun', desc: '地屬性重擊，可觸發人寵合擊' }
       ]
     },
     e3: {
@@ -177,9 +178,10 @@ export const GAME_DATA = {
       baseStats: { vit: 26, str: 20, tgh: 22, spd: 19, mag: 2 },
       innateCrystal: { water: 7, earth: 3 }, crystal: { water: 7, earth: 3 }, lv: 1, exp: 0, nextExp: 100, atkMult: 1.0, loyalty: 72, releaseGold: 75,
       hp: 112, maxHp: 112, mp: 10, maxMp: 10, agi: 9,
+      basicAttack: { id: 'basic_attack', name: '攻擊', majorClass: 'physical', category: 'attack', subCategory: null, range: 'melee', type: 'sword', weaknessType: 'sword', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', mp: 0, hits: 1, mult: 1.0, durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal' },
       skills: [
-        { id: 'ps_spear', name: '骨槍突刺', mp: 0, type: 'sword', hits: 2, mult: 0.75, vfx: 'slash_combo', desc: '2 段劍槍突刺，可觸發人寵合擊' },
-        { id: 'ps_bguard', name: '骨盾護衛', mp: 0, type: 'guard', hits: 0, mult: 0, desc: '舉起骨盾強化前排防禦減傷' }
+        { id: 'ps_spear', name: '骨槍突刺', mp: 0, type: 'sword', weaknessType: 'sword', majorClass: 'physical', category: 'attack', subCategory: null, range: 'melee', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal', hits: 2, mult: 0.75, vfx: 'slash_combo', desc: '2 段劍槍突刺，可觸發人寵合擊' },
+        { id: 'ps_bguard', name: '骨盾護衛', mp: 0, type: 'none', weaknessType: 'none', majorClass: 'defense', category: 'protection', subCategory: null, range: 'none', targetSide: 'ally', targetScope: 'single', defaultTarget: 'owner', durationTurns: 1, cooldownTurns: 0, chargeTurns: 0, actionPriority: 3, weight: 'light', guardProfile: { protectedTarget: 'selectedAlly', defaultProtected: 'owner', interceptMajorClasses: ['physical'], interceptRanges: ['melee'], interceptScopes: ['single'], damageReductionMult: 0.6667, durationTurns: 1, multiHitPolicy: 'interceptAllUntilGuardDies' }, hits: 0, mult: 0, desc: '舉起骨盾強化前排防禦減傷' }
       ]
     },
     e4: {
@@ -187,9 +189,10 @@ export const GAME_DATA = {
       baseStats: { vit: 17, str: 22, tgh: 14, spd: 26, mag: 11 },
       innateCrystal: { wind: 6, water: 4 }, crystal: { wind: 6, water: 4 }, lv: 2, exp: 0, nextExp: 145, atkMult: 1.1, loyalty: 70, releaseGold: 90,
       hp: 99, maxHp: 99, mp: 17, maxMp: 17, agi: 12,
+      basicAttack: { id: 'basic_attack', name: '攻擊', majorClass: 'physical', category: 'attack', subCategory: null, range: 'ranged', type: 'wind', weaknessType: 'wind', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', mp: 0, hits: 1, mult: 1.0, durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal' },
       skills: [
-        { id: 'ps_wraith_wind', name: '幽冥風刃', mp: 1, type: 'wind', hits: 2, mult: 0.8, vfx: 'wind_blade', desc: '2 段風屬性高速斬擊' },
-        { id: 'ps_wraith_ice', name: '寒霜鬼火', mp: 2, type: 'water', hits: 1, mult: 1.35, vfx: 'frost', desc: '水屬性靈火直擊弱點' }
+        { id: 'ps_wraith_wind', name: '幽冥風刃', mp: 1, type: 'wind', weaknessType: 'wind', majorClass: 'magic', category: 'attack', subCategory: null, range: 'ranged', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal', hits: 2, mult: 0.8, vfx: 'wind_blade', desc: '2 段風屬性高速斬擊' },
+        { id: 'ps_wraith_ice', name: '寒霜鬼火', mp: 2, type: 'water', weaknessType: 'water', majorClass: 'magic', category: 'attack', subCategory: null, range: 'ranged', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal', hits: 1, mult: 1.35, vfx: 'frost', desc: '水屬性靈火直擊弱點' }
       ]
     },
     e5: {
@@ -197,9 +200,10 @@ export const GAME_DATA = {
       baseStats: { vit: 31, str: 21, tgh: 26, spd: 13, mag: 1 },
       innateCrystal: { earth: 9, fire: 1 }, crystal: { earth: 9, fire: 1 }, lv: 2, exp: 0, nextExp: 145, atkMult: 1.16, loyalty: 70, releaseGold: 105,
       hp: 139, maxHp: 139, mp: 11, maxMp: 11, agi: 8,
+      basicAttack: { id: 'basic_attack', name: '攻擊', majorClass: 'physical', category: 'attack', subCategory: null, range: 'melee', type: 'axe', weaknessType: 'axe', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', mp: 0, hits: 1, mult: 1.0, durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal' },
       skills: [
-        { id: 'ps_golem_fist', name: '巨岩重拳', mp: 1, type: 'axe', hits: 1, mult: 1.48, vfx: 'qiankun', desc: '重裝斧系爆擊，威力驚人' },
-        { id: 'ps_golem_wall', name: '古代岩壁', mp: 0, type: 'guard', hits: 0, mult: 0, desc: '進入絕對防禦姿態替主人扛傷' }
+        { id: 'ps_golem_fist', name: '巨岩重拳', mp: 1, type: 'axe', weaknessType: 'axe', majorClass: 'physical', category: 'attack', subCategory: null, range: 'melee', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'heavy', hits: 1, mult: 1.48, vfx: 'qiankun', desc: '重裝斧系爆擊，威力驚人' },
+        { id: 'ps_golem_wall', name: '古代岩壁', mp: 0, type: 'none', weaknessType: 'none', majorClass: 'defense', category: 'protection', subCategory: null, range: 'none', targetSide: 'ally', targetScope: 'single', defaultTarget: 'owner', durationTurns: 1, cooldownTurns: 0, chargeTurns: 0, actionPriority: 3, weight: 'light', guardProfile: { protectedTarget: 'selectedAlly', defaultProtected: 'owner', interceptMajorClasses: ['physical'], interceptRanges: ['melee'], interceptScopes: ['single'], damageReductionMult: 0.6667, durationTurns: 1, multiHitPolicy: 'interceptAllUntilGuardDies' }, hits: 0, mult: 0, desc: '進入絕對防禦姿態替主人扛傷' }
       ]
     }
   },
@@ -215,10 +219,10 @@ export const GAME_DATA = {
       hp: 119, maxHp: 119, mp: 18, maxMp: 18, agi: 11, bp: 1, hasPet: true,
       statPoints: 0, allocatedStats: { vit: 0, str: 0, int: 0, agi: 0 },
       skills: [
-        { id: 's_atk', name: '連擊・破', mp: 0, type: 'sword', hits: 2, mult: 0.74, vfx: 'slash_combo', desc: '2 段劍擊，Boost 會增加連擊段數' },
-        { id: 's_flame', name: '陽炎火斬', mp: 2, type: 'fire', hits: 1, mult: 1.48, vfx: 'flame_slash', desc: '火屬性強力斬擊，剋制仙人掌與幽靈' },
-        { id: 's_earth', name: '裂地重擊', mp: 3, type: 'earth', hits: 1, mult: 1.54, vfx: 'qiankun', desc: '地屬性重斬，剋制骸骨與法老' },
-        { id: 's_guard', name: '聖盾防禦', mp: 0, type: 'buff', hits: 0, mult: 0, desc: '防禦架勢，大幅減輕 BOSS 蓄力大招傷害' }
+        { id: 's_atk', name: '攻擊', mp: 0, type: 'sword', weaknessType: 'sword', majorClass: 'physical', category: 'attack', subCategory: null, range: 'melee', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal', hits: 2, mult: 0.74, vfx: 'slash_combo', desc: '2 段劍擊，Boost 會增加連擊段數' },
+        { id: 's_flame', name: '陽炎火斬', mp: 2, type: 'fire', weaknessType: 'fire', majorClass: 'physical', category: 'attack', subCategory: null, range: 'melee', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal', hits: 1, mult: 1.48, vfx: 'flame_slash', desc: '火屬性強力斬擊，剋制仙人掌與幽靈' },
+        { id: 's_earth', name: '裂地重擊', mp: 3, type: 'earth', weaknessType: 'earth', majorClass: 'physical', category: 'attack', subCategory: null, range: 'melee', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'heavy', hits: 1, mult: 1.54, vfx: 'qiankun', desc: '地屬性重斬，剋制骸骨與法老' },
+        { id: 's_guard', name: '聖盾防禦', mp: 0, type: 'none', weaknessType: 'none', majorClass: 'defense', category: 'protection', subCategory: null, range: 'none', targetSide: 'self', targetScope: 'single', defaultTarget: 'self', durationTurns: 1, cooldownTurns: 0, chargeTurns: 0, actionPriority: 3, weight: 'light', hits: 0, mult: 0, desc: '防禦架勢，大幅減輕 BOSS 蓄力大招傷害' }
       ],
       pet: {
         id: 'pet1', name: '水龍蜥', codexDesc: '與玩家並肩作戰的水屬性爬蟲系夥伴，兼具物理連擊、冰箭破盾與保護主人的能力。', raceId: 'lizard',
@@ -226,9 +230,10 @@ export const GAME_DATA = {
         innateCrystal: { water: 8, earth: 2 }, crystal: { water: 8, earth: 2 },
         lv: 1, exp: 0, nextExp: 100, atkMult: 0.99, loyalty: 100, releaseGold: 0,
         hp: 107, maxHp: 107, mp: 11, maxMp: 11, agi: 9,
+        basicAttack: { id: 'basic_attack', name: '攻擊', majorClass: 'physical', category: 'attack', subCategory: null, range: 'melee', type: 'sword', weaknessType: 'sword', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', mp: 0, hits: 1, mult: 1.0, durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal' },
         skills: [
-          { id: 'ps_guard', name: '護衛擋刀', mp: 0, type: 'guard', hits: 0, mult: 0, desc: '強化前排防禦，替玩家分攤大招傷害' },
-          { id: 'ps_water', name: '寒冰吐息', mp: 2, type: 'water', hits: 1, mult: 1.28, vfx: 'frost', desc: '水屬性吐息，可與玩家觸發合擊削盾' }
+          { id: 'ps_guard', name: '護衛擋刀', mp: 0, type: 'none', weaknessType: 'none', majorClass: 'defense', category: 'protection', subCategory: null, range: 'none', targetSide: 'ally', targetScope: 'single', defaultTarget: 'owner', durationTurns: 1, cooldownTurns: 0, chargeTurns: 0, actionPriority: 3, weight: 'light', guardProfile: { protectedTarget: 'selectedAlly', defaultProtected: 'owner', interceptMajorClasses: ['physical'], interceptRanges: ['melee'], interceptScopes: ['single'], damageReductionMult: 0.6667, durationTurns: 1, multiHitPolicy: 'interceptAllUntilGuardDies' }, hits: 0, mult: 0, desc: '強化前排防禦，替玩家分攤大招傷害' },
+          { id: 'ps_water', name: '寒冰吐息', mp: 2, type: 'water', weaknessType: 'water', majorClass: 'magic', category: 'attack', subCategory: null, range: 'ranged', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal', hits: 1, mult: 1.28, vfx: 'frost', desc: '水屬性吐息，可與玩家觸發合擊削盾' }
         ]
       }
     },
@@ -240,9 +245,9 @@ export const GAME_DATA = {
       crystalId: 'fire5wind5', innateCrystal: { fire: 5, wind: 5 }, lv: 1, exp: 0, nextExp: 100, atkMult: 1.05,
       hp: 131, maxHp: 131, mp: 14, maxMp: 14, agi: 10, bp: 1, hasPet: false,
       skills: [
-        { id: 's_qiankun', name: '乾坤一擲', mp: 3, type: 'axe', hits: 1, mult: 1.78, vfx: 'qiankun', desc: '招牌重斧爆發，專打破防目標' },
-        { id: 's_earth', name: '大地重斧', mp: 2, type: 'earth', hits: 1, mult: 1.38, vfx: 'qiankun', desc: '附帶地屬性的裂地斬擊' },
-        { id: 's_atk', name: '狂戰雙斧', mp: 0, type: 'axe', hits: 2, mult: 0.72, vfx: 'slash_combo', desc: '0 MP 雙段斧擊削盾' }
+        { id: 's_qiankun', name: '乾坤一擲', mp: 3, type: 'axe', weaknessType: 'axe', majorClass: 'physical', category: 'attack', subCategory: null, range: 'ranged', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal', hits: 1, mult: 1.78, vfx: 'qiankun', desc: '招牌重斧爆發，專打破防目標' },
+        { id: 's_earth', name: '大地重斧', mp: 2, type: 'earth', weaknessType: 'earth', majorClass: 'physical', category: 'attack', subCategory: null, range: 'melee', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'heavy', hits: 1, mult: 1.38, vfx: 'qiankun', desc: '附帶地屬性的裂地斬擊' },
+        { id: 's_atk', name: '狂戰雙斧', mp: 0, type: 'axe', weaknessType: 'axe', majorClass: 'physical', category: 'attack', subCategory: null, range: 'melee', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal', hits: 2, mult: 0.72, vfx: 'slash_combo', desc: '0 MP 雙段斧擊削盾' }
       ],
       pet: {
         id: 'pet2', name: '殺人螳螂', codexDesc: '雙刃銳利的高速昆蟲系戰寵，擅長高傷斧系斬擊與追擊破防目標。', raceId: 'mantis',
@@ -250,9 +255,10 @@ export const GAME_DATA = {
         innateCrystal: { wind: 7, earth: 3 }, crystal: { wind: 7, earth: 3 },
         lv: 1, exp: 0, nextExp: 100, atkMult: 1.0, loyalty: 100, releaseGold: 0,
         hp: 88, maxHp: 88, mp: 9, maxMp: 9, agi: 12,
+        basicAttack: { id: 'basic_attack', name: '攻擊', majorClass: 'physical', category: 'attack', subCategory: null, range: 'melee', type: 'axe', weaknessType: 'axe', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', mp: 0, hits: 1, mult: 1.0, durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal' },
         skills: [
-          { id: 'ps_scythe', name: '鐮刀連斬', mp: 0, type: 'axe', hits: 2, mult: 0.7, vfx: 'slash_combo', desc: '雙段斧系斬擊' },
-          { id: 'ps_wind', name: '疾風切割', mp: 1, type: 'wind', hits: 1, mult: 1.22, vfx: 'wind_blade', desc: '風屬性切擊' }
+          { id: 'ps_scythe', name: '鐮刀連斬', mp: 0, type: 'axe', weaknessType: 'axe', majorClass: 'physical', category: 'attack', subCategory: null, range: 'melee', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal', hits: 2, mult: 0.7, vfx: 'slash_combo', desc: '雙段斧系斬擊' },
+          { id: 'ps_wind', name: '疾風切割', mp: 1, type: 'wind', weaknessType: 'wind', majorClass: 'magic', category: 'attack', subCategory: null, range: 'ranged', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal', hits: 1, mult: 1.22, vfx: 'wind_blade', desc: '風屬性切擊' }
         ]
       }
     },
@@ -264,10 +270,10 @@ export const GAME_DATA = {
       crystalId: 'earth5water5', innateCrystal: { earth: 5, water: 5 }, lv: 1, exp: 0, nextExp: 100, atkMult: 1.04,
       hp: 96, maxHp: 96, mp: 29, maxMp: 29, agi: 10, bp: 1, hasPet: true,
       skills: [
-        { id: 's_meteor', name: '超強隕石魔法', mp: 4, type: 'earth', aoe: true, hits: 1, mult: 1.32, vfx: 'meteor', desc: '全體地屬性隕石轟炸' },
-        { id: 's_frost', name: '超強冰凍魔法', mp: 3, type: 'water', aoe: true, hits: 1, mult: 1.28, vfx: 'frost', desc: '全體水屬性冰柱突刺' },
-        { id: 's_wind', name: '強風真空刃', mp: 2, type: 'wind', hits: 2, mult: 0.86, vfx: 'wind_blade', desc: '單體 2 段風刃精準削盾' },
-        { id: 's_staff', name: '魔杖敲擊', mp: 0, type: 'staff', hits: 1, mult: 0.85, vfx: 'slash_combo', desc: '0 MP 杖系物理敲擊' }
+        { id: 's_meteor', name: '超強隕石魔法', mp: 4, type: 'earth', weaknessType: 'earth', majorClass: 'magic', category: 'attack', subCategory: null, range: 'ranged', targetSide: 'enemy', targetScope: 'all', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: -2, weight: 'heavy', aoe: true, hits: 1, mult: 1.32, vfx: 'meteor', desc: '全體地屬性隕石轟炸' },
+        { id: 's_frost', name: '超強冰凍魔法', mp: 3, type: 'water', weaknessType: 'water', majorClass: 'magic', category: 'attack', subCategory: null, range: 'ranged', targetSide: 'enemy', targetScope: 'all', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: -2, weight: 'heavy', aoe: true, hits: 1, mult: 1.28, vfx: 'frost', desc: '全體水屬性冰柱突刺' },
+        { id: 's_wind', name: '強風真空刃', mp: 2, type: 'wind', weaknessType: 'wind', majorClass: 'magic', category: 'attack', subCategory: null, range: 'ranged', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal', hits: 2, mult: 0.86, vfx: 'wind_blade', desc: '單體 2 段風刃精準削盾' },
+        { id: 's_staff', name: '魔杖敲擊', mp: 0, type: 'staff', weaknessType: 'staff', majorClass: 'physical', category: 'attack', subCategory: null, range: 'melee', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal', hits: 1, mult: 0.85, vfx: 'slash_combo', desc: '0 MP 杖系物理敲擊' }
       ],
       pet: {
         id: 'pet3', name: '綠翼使魔', codexDesc: '靈巧的風系魔寵，配合魔導士主人的節奏施放風刃與火球進行弱點協同。', raceId: 'imp',
@@ -275,9 +281,10 @@ export const GAME_DATA = {
         innateCrystal: { wind: 6, water: 4 }, crystal: { wind: 6, water: 4 },
         lv: 1, exp: 0, nextExp: 100, atkMult: 0.91, loyalty: 100, releaseGold: 0,
         hp: 81, maxHp: 81, mp: 16, maxMp: 16, agi: 10,
+        basicAttack: { id: 'basic_attack', name: '攻擊', majorClass: 'physical', category: 'attack', subCategory: null, range: 'ranged', type: 'wind', weaknessType: 'wind', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', mp: 0, hits: 1, mult: 1.0, durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal' },
         skills: [
-          { id: 'ps_sonic', name: '風之音波', mp: 0, type: 'wind', hits: 1, mult: 0.96, vfx: 'wind_blade', desc: '風屬性聲波攻擊' },
-          { id: 'ps_ice', name: '冰箭協擊', mp: 1, type: 'water', hits: 1, mult: 1.22, vfx: 'frost', desc: '水屬性冰箭協同合擊' }
+          { id: 'ps_sonic', name: '風之音波', mp: 0, type: 'wind', weaknessType: 'wind', majorClass: 'magic', category: 'attack', subCategory: null, range: 'ranged', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal', hits: 1, mult: 0.96, vfx: 'wind_blade', desc: '風屬性聲波攻擊' },
+          { id: 'ps_ice', name: '冰箭協擊', mp: 1, type: 'water', weaknessType: 'water', majorClass: 'magic', category: 'attack', subCategory: null, range: 'ranged', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal', hits: 1, mult: 1.22, vfx: 'frost', desc: '水屬性冰箭協同合擊' }
         ]
       }
     },
@@ -289,9 +296,9 @@ export const GAME_DATA = {
       crystalId: 'wind5earth5', innateCrystal: { wind: 5, earth: 5 }, lv: 1, exp: 0, nextExp: 100, atkMult: 0.98,
       hp: 105, maxHp: 105, mp: 24, maxMp: 24, agi: 12, bp: 1, hasPet: true,
       skills: [
-        { id: 's_multishot', name: '亂射', mp: 3, type: 'bow', aoe: true, hits: 2, mult: 0.72, vfx: 'multishot', desc: '全體 2 段箭雨掃射削盾' },
-        { id: 's_heal', name: '超強補血魔法', mp: 3, type: 'heal', aoe: true, hits: 1, mult: 1.0, vfx: 'heal', desc: '全隊人寵大幅恢復 HP' },
-        { id: 's_bow', name: '精準狙擊', mp: 0, type: 'bow', hits: 1, mult: 1.05, vfx: 'multishot', desc: '0 MP 弓系單體狙擊' }
+        { id: 's_multishot', name: '亂射', mp: 3, type: 'bow', weaknessType: 'bow', majorClass: 'physical', category: 'attack', subCategory: null, range: 'ranged', targetSide: 'enemy', targetScope: 'all', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: -2, weight: 'heavy', aoe: true, hits: 2, mult: 0.72, vfx: 'multishot', desc: '全體 2 段箭雨掃射削盾' },
+        { id: 's_heal', name: '超強補血魔法', mp: 3, type: 'none', weaknessType: 'none', majorClass: 'magic', category: 'heal', subCategory: null, range: 'ranged', targetSide: 'ally', targetScope: 'all', defaultTarget: 'lowestHpAlly', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal', aoe: true, hits: 1, mult: 1.0, vfx: 'heal', desc: '全隊人寵大幅恢復 HP' },
+        { id: 's_bow', name: '精準狙擊', mp: 0, type: 'bow', weaknessType: 'bow', majorClass: 'physical', category: 'attack', subCategory: null, range: 'ranged', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal', hits: 1, mult: 1.05, vfx: 'multishot', desc: '0 MP 弓系單體狙擊' }
       ],
       pet: {
         id: 'pet4', name: '赤目石像鬼', codexDesc: '堅固的防禦型石像魔寵，善於地系反擊與關鍵時刻護衛主人。', raceId: 'gargoyle',
@@ -299,9 +306,10 @@ export const GAME_DATA = {
         innateCrystal: { fire: 6, earth: 4 }, crystal: { fire: 6, earth: 4 },
         lv: 1, exp: 0, nextExp: 100, atkMult: 1.0, loyalty: 100, releaseGold: 0,
         hp: 112, maxHp: 112, mp: 12, maxMp: 12, agi: 9,
+        basicAttack: { id: 'basic_attack', name: '攻擊', majorClass: 'physical', category: 'attack', subCategory: null, range: 'melee', type: 'axe', weaknessType: 'axe', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', mp: 0, hits: 1, mult: 1.0, durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal' },
         skills: [
-          { id: 'ps_fire', name: '赤炎吐息', mp: 1, type: 'fire', hits: 1, mult: 1.2, vfx: 'flame_slash', desc: '火屬性吐息攻擊' },
-          { id: 'ps_stoneguard', name: '石翼守護', mp: 0, type: 'guard', hits: 0, mult: 0, desc: '展開石翼替主人擋下致命攻擊' }
+          { id: 'ps_fire', name: '赤炎吐息', mp: 1, type: 'fire', weaknessType: 'fire', majorClass: 'magic', category: 'attack', subCategory: null, range: 'ranged', targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy', durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal', hits: 1, mult: 1.2, vfx: 'flame_slash', desc: '火屬性吐息攻擊' },
+          { id: 'ps_stoneguard', name: '石翼守護', mp: 0, type: 'none', weaknessType: 'none', majorClass: 'defense', category: 'protection', subCategory: null, range: 'none', targetSide: 'ally', targetScope: 'single', defaultTarget: 'owner', durationTurns: 1, cooldownTurns: 0, chargeTurns: 0, actionPriority: 3, weight: 'light', guardProfile: { protectedTarget: 'selectedAlly', defaultProtected: 'owner', interceptMajorClasses: ['physical'], interceptRanges: ['melee'], interceptScopes: ['single'], damageReductionMult: 0.6667, durationTurns: 1, multiHitPolicy: 'interceptAllUntilGuardDies' }, hits: 0, mult: 0, desc: '展開石翼替主人擋下致命攻擊' }
         ]
       }
     }
@@ -1107,6 +1115,98 @@ export const GAME_DATA = {
   },
 
   // B.2.2a: 地圖數據化與 300x300 分塊引擎定義（座標 x/y 由 1 起算，純 JSON）
+  // 技能系統第 1 輪：敵方普通攻擊與 Boss 蓄力技行動資料（純 JSON；targetSide 為行動者視角，enemy = 玩家方；ailmentConfig 與 bestiary 一致；精英沿用原種族）
+  enemyActions: {
+    e2: {
+      speciesId: 'e2',
+      speciesName: '劇毒仙人掌怪',
+      basic: {
+        id: 'ea_cactus_needle', name: '毒針射擊',
+        majorClass: 'physical', category: 'attack', subCategory: null,
+        range: 'ranged', type: 'bow', weaknessType: 'bow',
+        targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy',
+        durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal',
+        ailmentConfig: { chance: 0.36, turns: 3, pool: [{ key: 'poison', weight: 1 }] }
+      }
+    },
+    e3: {
+      speciesId: 'e3',
+      speciesName: '遺跡武裝骸骨',
+      basic: {
+        id: 'ea_skeleton_slash', name: '骨刃劈斬',
+        majorClass: 'physical', category: 'attack', subCategory: null,
+        range: 'melee', type: 'sword', weaknessType: 'sword',
+        targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy',
+        durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal',
+        ailmentConfig: { chance: 0.30, turns: 2, pool: [{ key: 'petrify', weight: 1 }] }
+      }
+    },
+    e4: {
+      speciesId: 'e4',
+      speciesName: '暗影幽靈',
+      basic: {
+        id: 'ea_wraith_bolt', name: '幽冥咒矢',
+        majorClass: 'magic', category: 'attack', subCategory: null,
+        range: 'ranged', type: 'wind', weaknessType: 'wind',
+        targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy',
+        durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal',
+        ailmentConfig: { chance: 0.38, turns: 2, pool: [{ key: 'poison', weight: 0.6 }, { key: 'confuse', weight: 0.4 }] }
+      }
+    },
+    e5: {
+      speciesId: 'e5',
+      speciesName: '古代石魔像',
+      basic: {
+        id: 'ea_golem_smash', name: '巨岩砸擊',
+        majorClass: 'physical', category: 'attack', subCategory: null,
+        range: 'melee', type: 'axe', weaknessType: 'axe',
+        targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy',
+        durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'heavy',
+        ailmentConfig: { chance: 0.34, turns: 2, pool: [{ key: 'petrify', weight: 1 }] }
+      }
+    },
+    e1: {
+      speciesId: 'e1',
+      speciesName: '荒漠狂暴沙魔',
+      basic: {
+        id: 'ea_sand_slam', name: '沙魔重擊',
+        majorClass: 'physical', category: 'attack', subCategory: null,
+        range: 'melee', type: 'earth', weaknessType: 'earth',
+        targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy',
+        durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'heavy',
+        ailmentConfig: { chance: 0.28, turns: 2, pool: [{ key: 'confuse', weight: 1 }] }
+      },
+      charge: {
+        id: 'ea_sand_storm', name: '荒漠毀滅沙暴',
+        majorClass: 'magic', category: 'attack', subCategory: null,
+        range: 'ranged', type: 'earth', weaknessType: 'earth',
+        targetSide: 'enemy', targetScope: 'all', defaultTarget: 'firstEnemy',
+        durationTurns: 0, cooldownTurns: 0, chargeTurns: 1, actionPriority: -2, weight: 'heavy',
+        interruptible: true
+      }
+    },
+    e6: {
+      speciesId: 'e6',
+      speciesName: '遺跡暗黑法老',
+      basic: {
+        id: 'ea_pharaoh_curse', name: '暗黑咒擊',
+        majorClass: 'magic', category: 'attack', subCategory: null,
+        range: 'ranged', type: 'dark', weaknessType: 'dark',
+        targetSide: 'enemy', targetScope: 'single', defaultTarget: 'firstEnemy',
+        durationTurns: 0, cooldownTurns: 0, chargeTurns: 0, actionPriority: 0, weight: 'normal',
+        ailmentConfig: { chance: 0.35, turns: 2, pool: [{ key: 'confuse', weight: 0.6 }, { key: 'petrify', weight: 0.4 }] }
+      },
+      charge: {
+        id: 'ea_pharaoh_doom', name: '暗黑法老滅世咒',
+        majorClass: 'magic', category: 'attack', subCategory: null,
+        range: 'ranged', type: 'dark', weaknessType: 'dark',
+        targetSide: 'enemy', targetScope: 'all', defaultTarget: 'firstEnemy',
+        durationTurns: 0, cooldownTurns: 0, chargeTurns: 1, actionPriority: -2, weight: 'heavy',
+        interruptible: true
+      }
+    }
+  },
+
   // B.2.2b: 隨機遇敵、1–6 隻站位表、總預算縮放、精英變色與大地圖生成設定（純 JSON）
   encounters: {
     countWeights: { 1: 10, 2: 25, 3: 40, 4: 20, 5: 5, 6: 0 },
@@ -1117,32 +1217,53 @@ export const GAME_DATA = {
     slots: {
       1: {
         scaleMult: 1.08,
-        positions: [[-3.8, 0, -0.4]]
+        positions: [
+          { pos: [-3.8, 0, -0.4], battlePosition: { row: 'front', col: 2 } }
+        ]
       },
       2: {
         scaleMult: 1.0,
-        positions: [[-4.7, 0, -1.6], [-2.7, 0, 0.9]]
+        positions: [
+          { pos: [-3.6, 0, -1.8], battlePosition: { row: 'front', col: 1 } },
+          { pos: [-2.8, 0, 1.0],  battlePosition: { row: 'front', col: 3 } }
+        ]
       },
       3: {
         scaleMult: 1.0,
-        positions: [[-5.1, 0, -2.1], [-2.3, 0, -1.7], [-3.9, 0, 1.0]]
+        positions: [
+          { pos: [-3.7, 0, -2.0], battlePosition: { row: 'front', col: 1 } },
+          { pos: [-2.7, 0, 1.2],  battlePosition: { row: 'front', col: 3 } },
+          { pos: [-5.0, 0, -0.3], battlePosition: { row: 'back',  col: 2 } }
+        ]
       },
       4: {
         scaleMult: 0.95,
-        positions: [[-5.4, 0, -2.2], [-2.2, 0, -1.9], [-5.0, 0, 1.1], [-1.9, 0, 1.3]]
+        positions: [
+          { pos: [-3.8, 0, -2.0], battlePosition: { row: 'front', col: 1 } },
+          { pos: [-2.7, 0, 1.2],  battlePosition: { row: 'front', col: 3 } },
+          { pos: [-5.4, 0, -2.2], battlePosition: { row: 'back',  col: 1 } },
+          { pos: [-4.6, 0, 1.1],  battlePosition: { row: 'back',  col: 3 } }
+        ]
       },
       5: {
         scaleMult: 0.9,
         positions: [
-          [-6.0, 0, -2.7], [-5.1, 0, -0.2], [-4.3, 0, 2.3],
-          [-2.9, 0, -1.7], [-1.8, 0, 1.3]
+          { pos: [-4.0, 0, -2.4], battlePosition: { row: 'front', col: 1 } },
+          { pos: [-3.2, 0, -0.1], battlePosition: { row: 'front', col: 2 } },
+          { pos: [-2.4, 0, 2.2],  battlePosition: { row: 'front', col: 3 } },
+          { pos: [-5.8, 0, -2.2], battlePosition: { row: 'back',  col: 1 } },
+          { pos: [-4.9, 0, 1.7],  battlePosition: { row: 'back',  col: 3 } }
         ]
       },
       6: {
         scaleMult: 0.88,
         positions: [
-          [-6.0, 0, -2.8], [-5.0, 0, -0.3], [-4.2, 0, 2.2],
-          [-3.1, 0, -2.1], [-2.1, 0, 0.3],  [-1.2, 0, 2.6]
+          { pos: [-4.0, 0, -2.4], battlePosition: { row: 'front', col: 1 } },
+          { pos: [-3.2, 0, -0.1], battlePosition: { row: 'front', col: 2 } },
+          { pos: [-2.4, 0, 2.2],  battlePosition: { row: 'front', col: 3 } },
+          { pos: [-6.0, 0, -2.7], battlePosition: { row: 'back',  col: 1 } },
+          { pos: [-5.2, 0, -0.3], battlePosition: { row: 'back',  col: 2 } },
+          { pos: [-4.4, 0, 2.2],  battlePosition: { row: 'back',  col: 3 } }
         ]
       }
     },

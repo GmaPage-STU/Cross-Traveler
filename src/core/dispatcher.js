@@ -1,5 +1,5 @@
 import { ITEM_CATALOG } from '../data/gameData.js';
-import { GAME_RULES, soundFX } from '../data/rules.js';
+import { GAME_RULES, buildSyntheticSkillMeta, getActionPriority, soundFX } from '../data/rules.js';
 import { actions, hooks } from './hooks.js';
 import { gameState, rt } from './state.js';
 
@@ -29,25 +29,19 @@ export const CommandDispatcher = {
     if (actData.type === 'item' || (actData.itemId && ITEM_CATALOG[actData.itemId])) {
       const def = ITEM_CATALOG[actData.itemId];
       if (!def) return null;
-      return {
+      return buildSyntheticSkillMeta('item', {
         id: `item_${def.id}`,
         name: `道具:${def.name}`,
-        mp: 0,
-        type: def.icon,
-        isItem: true,
         itemId: def.id,
+        icon: def.icon,
         desc: def.desc
-      };
+      });
     }
     if (actData.type === 'seal' || actData.skillId === 's_seal_card') {
-      return {
-        id: 's_seal_card',
-        name: '投擲封印卡',
-        mp: 0,
-        type: 'seal',
-        isSeal: true,
-        desc: '對殘血或破防魔物投擲封印卡'
-      };
+      return buildSyntheticSkillMeta('seal');
+    }
+    if (actData.type === 'guard' || actData.skillId === 's_guard_stance') {
+      return buildSyntheticSkillMeta('guard');
     }
     return null;
   },
@@ -137,7 +131,8 @@ export const CommandDispatcher = {
             const petSk = unit.pet.skills.find(s => s.id === actData.skillId) || unit.pet.skills[0];
             this.submit(unit.id, unit.pet.plannedAction, {
               skill: petSk,
-              targetId: actData.targetId || rt.currentTargetId
+              targetId: actData.targetId || rt.currentTargetId,
+              allyTargetId: actData.allyTargetId
             }, 'remote');
           }
           return;
@@ -167,8 +162,8 @@ export const CommandDispatcher = {
     return true;
   },
 
-  // 將本回合所有已提交指令彙整為依敏捷排序的執行佇列 (含微幅亂敏)
-  buildTurnQueue(partyList, enemyList) {
+  // 將本回合所有已提交指令彙整為依敏捷＋行動優先度排序的執行佇列 (含微幅亂敏)
+  buildTurnQueue(partyList, enemyList, rngFn = Math.random) {
     const queue = [];
     partyList.forEach(p => {
       if (p.inParty === false || p.hp <= 0) return;
@@ -176,24 +171,34 @@ export const CommandDispatcher = {
       p.bp = Math.max(0, p.bp - boostLv);
 
       (p.plannedActions || []).forEach((act, idx) => {
+        const prio = getActionPriority(act.skill);
         queue.push({
           ...act,
           boostLv: idx === 0 ? boostLv : Math.max(0, boostLv - 1),
-          sortAgi: p.agi + (Math.floor(Math.random() * 3) - 1) - idx
+          actionPriority: prio,
+          sortAgi: p.agi + prio + (Math.floor(rngFn() * 3) - 1) - idx
         });
       });
       if (p.hasPet && p.pet && p.pet.hp > 0 && p.pet.plannedAction) {
+        const petPrio = getActionPriority(p.pet.plannedAction.skill);
         queue.push({
           ...p.pet.plannedAction,
           boostLv: 0,
-          sortAgi: p.pet.agi + (Math.floor(Math.random() * 3) - 1)
+          actionPriority: petPrio,
+          sortAgi: p.pet.agi + petPrio + (Math.floor(rngFn() * 3) - 1)
         });
       }
     });
 
     enemyList.forEach(e => {
       if (e.hp > 0) {
-        queue.push({ actor: e, isEnemy: true, sortAgi: e.agi + (Math.floor(Math.random() * 3) - 1) });
+        const ePrio = getActionPriority(e, { isEnemy: true, actor: e, charging: Boolean(e.charging) });
+        queue.push({
+          actor: e,
+          isEnemy: true,
+          actionPriority: ePrio,
+          sortAgi: e.agi + ePrio + (Math.floor(rngFn() * 3) - 1)
+        });
       }
     });
 

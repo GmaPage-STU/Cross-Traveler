@@ -815,3 +815,344 @@ export function switchPlayerJob(playerUnit, jobId, equippedMap = null) {
   const derived = applyDerivedStatsToUnit(playerUnit, { fullRestore: false, preserveDelta: true, equippedMap });
   return { ok: true, job: jobDef, derived };
 }
+
+// 技能系統第 1 輪：統一技能 Enum 定義與純函數目標範圍解析（本輪僅供資料驗證與測試，不接 UI／戰鬥結算）
+export const SKILL_ENUMS = {
+  majorClass: ['physical', 'magic', 'defense'],
+  category: ['attack', 'heal', 'buff', 'debuff', 'protection', 'status'],
+  subCategory: ['cleanse', 'revive', null],
+  range: ['melee', 'ranged', 'none'],
+  weaknessType: ['sword', 'axe', 'bow', 'staff', 'earth', 'water', 'fire', 'wind', 'light', 'dark', 'none'],
+  targetSide: ['enemy', 'ally', 'self', 'any'],
+  targetScope: ['single', 't_shape', 'inverted_t_shape', 'front_row', 'back_row', 'all'],
+  defaultTarget: ['firstEnemy', 'owner', 'self', 'lowestHpAlly', 'confusedAlly', 'none'],
+  weight: ['light', 'normal', 'heavy']
+};
+
+export function resolveTargetScope(units, anchorUnit, targetScope = 'single') {
+  const list = Array.isArray(units) ? units : [];
+  const isAlive = (u) => Boolean(u && Number(u.hp) > 0 && !u.captured);
+  const alive = list.filter(isAlive);
+
+  if (targetScope === 'all') {
+    return alive.slice();
+  }
+  if (targetScope === 'front_row') {
+    return alive.filter(u => u.battlePosition?.row === 'front');
+  }
+  if (targetScope === 'back_row') {
+    return alive.filter(u => u.battlePosition?.row === 'back');
+  }
+  if (targetScope === 'single') {
+    return (anchorUnit && isAlive(anchorUnit)) ? [anchorUnit] : [];
+  }
+  if (targetScope === 't_shape' || targetScope === 'inverted_t_shape') {
+    if (!anchorUnit || !anchorUnit.battlePosition) return [];
+    const anchorRow = anchorUnit.battlePosition.row;
+    const anchorCol = Number(anchorUnit.battlePosition.col);
+    if (!Number.isFinite(anchorCol)) return [];
+    const primaryRow = (targetScope === 't_shape') ? 'front' : 'back';
+    const stemRow = (targetScope === 't_shape') ? 'back' : 'front';
+    // 若錨點不在該形狀的主排，仍以錨點欄位套用該形狀（前排／後排橫三格＋對向同欄）
+    const targetRow = anchorRow === primaryRow ? primaryRow : primaryRow;
+    return alive.filter(u => {
+      const bp = u.battlePosition;
+      if (!bp) return false;
+      const c = Number(bp.col);
+      if (bp.row === targetRow && Math.abs(c - anchorCol) <= 1) return true;
+      if (bp.row === stemRow && c === anchorCol) return true;
+      return false;
+    });
+  }
+  return (anchorUnit && isAlive(anchorUnit)) ? [anchorUnit] : [];
+}
+
+// ============================================================================
+// 技能系統第 2 輪：category 判定、行動優先度、護衛攔截與多段結算純函數
+// ============================================================================
+export function isHealSkill(skill) {
+  return Boolean(skill && skill.category === 'heal');
+}
+
+export function isBuffSkill(skill) {
+  return Boolean(skill && skill.category === 'buff');
+}
+
+export function isProtectionSkill(skill) {
+  return Boolean(skill && skill.category === 'protection');
+}
+
+export function isAllyGuardSkill(skill) {
+  return Boolean(skill && skill.category === 'protection' && skill.guardProfile && skill.targetSide === 'ally');
+}
+
+export function isSelfDefendSkill(skill) {
+  return Boolean(skill && skill.category === 'protection' && !skill.guardProfile && (skill.isGuard || skill.targetSide === 'self'));
+}
+
+export function isNonAttackSkill(skill) {
+  return Boolean(
+    skill && (
+      skill.category === 'heal' ||
+      skill.category === 'buff' ||
+      skill.category === 'protection' ||
+      skill.category === 'debuff' ||
+      skill.isGuard ||
+      skill.isItem ||
+      skill.isSeal
+    )
+  );
+}
+
+export function getUnitBasicAttack(unit) {
+  if (!unit) return null;
+  if (unit.basicAttack && typeof unit.basicAttack === 'object') return unit.basicAttack;
+  if (Array.isArray(unit.skills)) {
+    return unit.skills.find(s => s && s.id === 's_atk')
+      || unit.skills.find(s => s && (s.mp || 0) === 0 && !isNonAttackSkill(s))
+      || unit.skills[0]
+      || null;
+  }
+  return null;
+}
+
+export function getSkillIconKey(skill) {
+  if (!skill) return 'sword';
+  if (skill.isSeal) return 'seal';
+  if (skill.isItem) {
+    if (skill.icon && PIXEL_ICONS[skill.icon]) return skill.icon;
+    if (skill.itemId === 'bread') return 'bread';
+    if (skill.itemId === 'herb') return 'herb';
+    return 'potion';
+  }
+  if (skill.type && skill.type !== 'none' && PIXEL_ICONS[skill.type]) {
+    return skill.type;
+  }
+  if (skill.category === 'heal') return 'heal';
+  if (skill.category === 'protection') return 'guard';
+  if (skill.category === 'buff') return 'buff';
+  if (skill.category === 'debuff' || skill.category === 'status') return 'poison';
+  return 'sword';
+}
+
+export function buildSyntheticSkillMeta(kind, overrides = {}) {
+  if (kind === 'guard') {
+    return {
+      id: 's_guard',
+      name: '防禦姿態',
+      mp: 0,
+      type: 'none',
+      weaknessType: 'none',
+      majorClass: 'defense',
+      category: 'protection',
+      subCategory: null,
+      range: 'none',
+      targetSide: 'self',
+      targetScope: 'single',
+      defaultTarget: 'self',
+      durationTurns: 1,
+      cooldownTurns: 0,
+      chargeTurns: 0,
+      actionPriority: 3,
+      weight: 'light',
+      hits: 0,
+      mult: 0,
+      isGuard: true,
+      desc: '本回合承受傷害減為 2/3',
+      ...overrides
+    };
+  }
+  if (kind === 'item') {
+    const itemId = overrides.itemId || 'potion';
+    return {
+      id: `item_${itemId}`,
+      name: overrides.name || '道具',
+      mp: 0,
+      type: 'none',
+      weaknessType: 'none',
+      majorClass: 'defense',
+      category: 'heal',
+      subCategory: itemId === 'herb' ? 'cleanse' : (itemId === 'potion' ? 'revive' : null),
+      range: 'none',
+      targetSide: 'ally',
+      targetScope: 'single',
+      defaultTarget: 'lowestHpAlly',
+      durationTurns: 0,
+      cooldownTurns: 0,
+      chargeTurns: 0,
+      actionPriority: 0,
+      weight: 'normal',
+      hits: 0,
+      mult: 0,
+      isItem: true,
+      itemId,
+      icon: overrides.icon || 'potion',
+      desc: overrides.desc || '',
+      ...overrides
+    };
+  }
+  if (kind === 'seal') {
+    return {
+      id: 's_seal_card',
+      name: '投擲封印卡',
+      mp: 0,
+      type: 'none',
+      weaknessType: 'none',
+      majorClass: 'defense',
+      category: 'status',
+      subCategory: null,
+      range: 'ranged',
+      targetSide: 'enemy',
+      targetScope: 'single',
+      defaultTarget: 'firstEnemy',
+      durationTurns: 0,
+      cooldownTurns: 0,
+      chargeTurns: 0,
+      actionPriority: 0,
+      weight: 'normal',
+      hits: 0,
+      mult: 0,
+      isSeal: true,
+      desc: '對殘血或破防魔物投擲封印卡',
+      ...overrides
+    };
+  }
+  if (kind === 'ally_tap') {
+    const atkType = overrides.type || 'sword';
+    return {
+      id: 's_ally_tap',
+      name: overrides.name || '輕擊友軍',
+      mp: 0,
+      type: atkType,
+      weaknessType: atkType,
+      majorClass: 'physical',
+      category: 'attack',
+      subCategory: null,
+      range: 'melee',
+      targetSide: 'ally',
+      targetScope: 'single',
+      defaultTarget: 'confusedAlly',
+      durationTurns: 0,
+      cooldownTurns: 0,
+      chargeTurns: 0,
+      actionPriority: 0,
+      weight: 'light',
+      hits: 1,
+      mult: 0.25,
+      isAllyAttack: true,
+      desc: '輕擊友軍，可解除混亂狀態',
+      ...overrides
+    };
+  }
+  return { ...overrides };
+}
+
+export function getEnemyActionDef(enemy, opts = {}) {
+  const actionsMap = GAME_DATA.enemyActions || {};
+  const speciesKey = enemy?.spriteId || enemy?.templateKey || enemy?.id;
+  const entry = actionsMap[speciesKey];
+  if (!entry) return null;
+  const useCharge = opts.charging !== undefined ? Boolean(opts.charging) : Boolean(enemy?.charging);
+  if (useCharge && entry.charge) return entry.charge;
+  return entry.basic || null;
+}
+
+export function getActionPriority(skillOrActor, opts = {}) {
+  if (opts.isEnemy) {
+    const def = getEnemyActionDef(opts.actor || skillOrActor, { charging: opts.charging });
+    return Number(def?.actionPriority ?? 0);
+  }
+  const sk = skillOrActor?.skill || skillOrActor;
+  return Number(sk?.actionPriority ?? 0);
+}
+
+export function isGuardUnitIncapacitated(unit) {
+  return Boolean(!unit || Number(unit.hp) <= 0 || (unit.statuses && Number(unit.statuses.petrify) > 0));
+}
+
+export function canGuardInterceptAction(enemyActionDef, guardProfile) {
+  if (!enemyActionDef || !guardProfile) return false;
+  if (enemyActionDef.majorClass !== 'physical') return false;
+  if (enemyActionDef.range !== 'melee') return false;
+  if (enemyActionDef.targetScope !== 'single') return false;
+  if (Array.isArray(guardProfile.interceptMajorClasses) && !guardProfile.interceptMajorClasses.includes(enemyActionDef.majorClass)) {
+    return false;
+  }
+  if (Array.isArray(guardProfile.interceptRanges) && !guardProfile.interceptRanges.includes(enemyActionDef.range)) {
+    return false;
+  }
+  if (Array.isArray(guardProfile.interceptScopes) && !guardProfile.interceptScopes.includes(enemyActionDef.targetScope)) {
+    return false;
+  }
+  return true;
+}
+
+export function findActiveGuardForTarget(activeGuards, targetUnit, enemyActionDef) {
+  if (!Array.isArray(activeGuards) || !targetUnit || !enemyActionDef) return null;
+  for (const entry of activeGuards) {
+    if (!entry || entry.targetId !== targetUnit.id) continue;
+    if (!entry.guardUnit || entry.guardUnit.id === targetUnit.id) continue;
+    if (isGuardUnitIncapacitated(entry.guardUnit)) continue;
+    if (!canGuardInterceptAction(enemyActionDef, entry.guardProfile)) continue;
+    return entry;
+  }
+  return null;
+}
+
+export function resolveGuardedHitSequence({ originalTarget, activeGuards = [], enemyActionDef, hitDamages = [], ailment = null }) {
+  const lockedGuard = findActiveGuardForTarget(activeGuards, originalTarget, enemyActionDef);
+  const hits = [];
+  let interceptedAny = false;
+  let originalHitAny = false;
+
+  for (let i = 0; i < hitDamages.length; i++) {
+    const rawDmg = Math.max(1, Number(hitDamages[i]) || 1);
+    if (lockedGuard && !isGuardUnitIncapacitated(lockedGuard.guardUnit)) {
+      const mult = Number(lockedGuard.guardProfile?.damageReductionMult ?? (2 / 3));
+      const dmg = Math.max(1, Math.round(rawDmg * mult));
+      lockedGuard.guardUnit.hp = Math.max(0, Math.round(lockedGuard.guardUnit.hp - dmg));
+      interceptedAny = true;
+      hits.push({ hitIndex: i, recipient: lockedGuard.guardUnit, intercepted: true, damage: dmg, mult });
+    } else {
+      if (!originalTarget || originalTarget.hp <= 0) break;
+      const mult = originalTarget.isGuarding ? (2 / 3) : 1.0;
+      const dmg = originalTarget.isGuarding
+        ? Math.max(1, Math.round((rawDmg * 2) / 3))
+        : Math.max(1, Math.round(rawDmg));
+      originalTarget.hp = Math.max(0, Math.round(originalTarget.hp - dmg));
+      originalHitAny = true;
+      hits.push({ hitIndex: i, recipient: originalTarget, intercepted: false, damage: dmg, mult });
+    }
+  }
+
+  let ailmentRecipient = null;
+  if (ailment && ailment.key) {
+    if (originalHitAny) {
+      if (originalTarget && originalTarget.hp > 0) ailmentRecipient = originalTarget;
+    } else if (interceptedAny && lockedGuard?.guardUnit && lockedGuard.guardUnit.hp > 0) {
+      ailmentRecipient = lockedGuard.guardUnit;
+    }
+  }
+
+  return {
+    hits,
+    interceptedAny,
+    originalHitAny,
+    guardUnit: lockedGuard?.guardUnit || null,
+    ailmentRecipient
+  };
+}
+
+export function hasInterceptablePhysicalMeleeThreat(enemyList) {
+  if (!Array.isArray(enemyList)) return false;
+  const standardGuardProfile = {
+    interceptMajorClasses: ['physical'],
+    interceptRanges: ['melee'],
+    interceptScopes: ['single']
+  };
+  return enemyList.some(e => {
+    if (!e || Number(e.hp) <= 0 || e.captured || e.broken || e.charging) return false;
+    const def = getEnemyActionDef(e, { charging: false });
+    return canGuardInterceptAction(def, standardGuardProfile);
+  });
+}

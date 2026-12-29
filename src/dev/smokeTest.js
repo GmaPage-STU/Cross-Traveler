@@ -1,4 +1,4 @@
-import { rollPetIndividualVariance } from '../data/rules.js';
+import { SKILL_ENUMS, buildSyntheticSkillMeta, canGuardInterceptAction, findActiveGuardForTarget, getActionPriority, getEnemyActionDef, getSkillIconKey, getUnitBasicAttack, hasInterceptablePhysicalMeleeThreat, isAllyGuardSkill, isHealSkill, isSelfDefendSkill, resolveGuardedHitSequence, resolveTargetScope, rollPetIndividualVariance } from '../data/rules.js';
 import { BESTIARY_CATALOG, CRYSTAL_CATALOG, GAME_DATA, ITEM_CATALOG, STATUS_META, verifyGameDataPurity } from '../data/gameData.js';
 import { applyCreationToPlayer, applyGuardDamageReduction, calcCaptureRate, calcCompletionRank, calcCrystalMultiplier, collectEquipmentModifiers, computeCreationBaseStats, computeUnitDerivedStats, formatHpDisplay, getUnitInnateCrystal, resolveUnitCrystalElements, switchPlayerJob, validateCreationCrystal, validateCreationStats } from '../data/rules.js';
 import { customSpriteRegistry, gameState, qualityState, rt } from '../core/state.js';
@@ -13,7 +13,7 @@ import { decideAITeammateAction, formatActionPreview, getCaptainPlannedSealTarge
 import { assignEnemyRollCallLabels, clearBattleRollCall, dismissBattleSettlement, getBattleEntranceState, moveUnitToStagePos, showBattleSettlement, skipBattleEntrance, startBattleEntrance, updateBattleEntrance } from '../battle/combat.js';
 import { getBattleTransitionState } from '../battle/transition.js';
 import { runBalanceSim } from '../battle/sim.js';
-import { chooseBasicAttackAction, chooseGuardAction, confirmBattleOrderAction, formatBattleDesc, getActiveSkillEntries, getBattleDescMarqueeState, getBattleDescText, getPartyTargetOptions, getSkillPreviewMeta, renderPartyPanel, setBoostLevel, setPreviewTarget, submitPlayerCommand, switchCommandTab, syncBattleDescBar } from '../ui/battleUI.js';
+import { chooseBasicAttackAction, chooseGuardAction, closeCommandPopovers, confirmBattleOrderAction, confirmCommandTarget, formatBattleDesc, getActiveSkillEntries, getBattleDescMarqueeState, getBattleDescText, getPartyTargetOptions, getSkillPreviewMeta, openCommandTargetPicker, renderPartyPanel, selectRowUnit, setAttackTargetMode, setBoostLevel, setPreviewTarget, submitPlayerCommand, switchCommandTab, syncBattleDescBar } from '../ui/battleUI.js';
 import { OW_MAP_MODES, allocatePlayerStat, buyFromNpcShop, closeNpcDialog, continueFreeExploration, equipItem, getCarriedPetSlots, gmSkipCreation, gmSwitchPlayerJob, openNpcDialog, openOverworldMenu, openVictoryModal, resetDualBossChallenge, setBattleCameraEnabled, setReducedMotionEnabled, setBattleEntranceEnabled, setOverworldMapMode, setOverworldPartyView, CODEX_TABS, getCodexEntriesByTab, switchCodexTab, switchSettingsTab, useFieldBagItem } from '../ui/menus.js';
 
 export function runSmokeTest() {
@@ -179,7 +179,7 @@ export function runSmokeTest() {
           p1.hp = Math.floor(p1.maxHp * 0.30);
           p4.bp = 2;
           decideAITeammateAction(p4);
-          const guardianHealOk = p4.plannedActions?.[0]?.skill?.type === 'heal' && p4.boostLevel >= 1;
+          const guardianHealOk = p4.plannedActions?.[0]?.skill?.category === 'heal' && p4.boostLevel >= 1;
           p1.hp = p1.maxHp;
 
           // (C) Boss 蓄力破盾應對
@@ -918,7 +918,7 @@ export function runSmokeTest() {
         const metaEl = typeof document !== 'undefined' ? document.getElementById('battle-desc-meta') : null;
         const textOk = Boolean(
           metaEl &&
-          atk.text.includes('普通攻擊') && atk.meta === 'MP 0' &&
+          atk.text.includes('攻擊') && atk.meta.includes('MP 0') &&
           itm.meta && itm.meta.includes('持有') &&
           grd.text.includes('2/3') &&
           esc.text.includes('撤退') &&
@@ -1316,6 +1316,492 @@ export function runSmokeTest() {
         return tabsOk && compOk && npcOk && monsterOk && bossOk;
       })(),
       detail: '4 類分頁純 GAME_DATA 驅動：旅伴含玩家+3旅伴+4寵物、25 位全地圖 NPC、敵人含精英變色說明、雙 BOSS 含蓄力技與未討伐剪影 PASS'
+    },
+    {
+      name: '32. 技能系統第 1 輪：全技能與敵方行動資料模型、寵物 basicAttack、1–6 邏輯陣位與 resolveTargetScope 純函數驗證',
+      pass: (() => {
+        const hasValidMeta = (sk) => {
+          if (!sk || typeof sk !== 'object') return false;
+          const wt = sk.weaknessType || sk.type;
+          return SKILL_ENUMS.majorClass.includes(sk.majorClass) &&
+            SKILL_ENUMS.category.includes(sk.category) &&
+            SKILL_ENUMS.subCategory.includes(sk.subCategory ?? null) &&
+            SKILL_ENUMS.range.includes(sk.range) &&
+            SKILL_ENUMS.weaknessType.includes(wt) &&
+            SKILL_ENUMS.targetSide.includes(sk.targetSide) &&
+            SKILL_ENUMS.targetScope.includes(sk.targetScope) &&
+            SKILL_ENUMS.defaultTarget.includes(sk.defaultTarget) &&
+            Number.isInteger(sk.durationTurns) && sk.durationTurns >= 0 &&
+            Number.isInteger(sk.cooldownTurns) && sk.cooldownTurns >= 0 &&
+            Number.isInteger(sk.chargeTurns) && sk.chargeTurns >= 0 &&
+            Number.isInteger(sk.actionPriority) &&
+            SKILL_ENUMS.weight.includes(sk.weight);
+        };
+
+        // 1. 玩家、3 旅伴、4 初始寵物、4 可收服魔物全技能 metadata 齊全
+        const allSkills = [];
+        const allPets = [];
+        for (const m of (GAME_DATA.party || [])) {
+          for (const s of (m.skills || [])) allSkills.push(s);
+          if (m.pet) {
+            allPets.push(m.pet);
+            for (const s of (m.pet.skills || [])) allSkills.push(s);
+          }
+        }
+        for (const cap of Object.values(GAME_DATA.capturedPets || {})) {
+          allPets.push(cap);
+          for (const s of (cap.skills || [])) allSkills.push(s);
+        }
+        const allMetaOk = allSkills.length === 30 && allSkills.every(hasValidMeta);
+
+        // 2. 8 隻寵物皆有 basicAttack（名稱「攻擊」、MP 0、單體）
+        const basicAtkOk = allPets.length >= 8 && allPets.every(pet => {
+          const ba = pet.basicAttack;
+          return hasValidMeta(ba) && ba.name === '攻擊' && ba.mp === 0 && ba.targetScope === 'single' && ba.targetSide === 'enemy';
+        });
+
+        // 3. 護衛類技能斷言
+        const guardIds = ['ps_guard', 'ps_stoneguard', 'ps_bguard', 'ps_golem_wall'];
+        const guardSkills = allSkills.filter(s => guardIds.includes(s.id));
+        const guardOk = guardSkills.length === 4 && guardSkills.every(s =>
+          s.majorClass === 'defense' && s.category === 'protection' &&
+          s.targetSide === 'ally' && s.targetScope === 'single' &&
+          s.defaultTarget === 'owner' && s.durationTurns === 1 && s.actionPriority === 3 &&
+          s.guardProfile?.interceptMajorClasses?.includes('physical') &&
+          s.guardProfile?.interceptRanges?.includes('melee') &&
+          s.guardProfile?.interceptScopes?.includes('single')
+        );
+        const selfGuard = allSkills.find(s => s.id === 's_guard');
+        const selfGuardOk = Boolean(selfGuard && selfGuard.majorClass === 'defense' && selfGuard.category === 'protection' && selfGuard.targetSide === 'self' && selfGuard.durationTurns === 1 && selfGuard.actionPriority === 3);
+
+        // 4. 重型全體技優先度 -2；治療優先度 0
+        const heavyAoeOk = ['s_meteor', 's_frost', 's_multishot'].every(id => {
+          const s = allSkills.find(x => x.id === id);
+          return s && s.targetScope === 'all' && s.weight === 'heavy' && s.actionPriority === -2;
+        });
+        const healSkill = allSkills.find(x => x.id === 's_heal');
+        const healOk = Boolean(healSkill && healSkill.majorClass === 'magic' && healSkill.category === 'heal' && healSkill.actionPriority === 0);
+
+        // 5. 敵方行動資料齊全，Boss 蓄力技 chargeTurns === 1
+        const ea = GAME_DATA.enemyActions || {};
+        const bestiaryById = Object.fromEntries((GAME_DATA.bestiary || []).map(b => [b.id, b]));
+        const ailmentSyncOk = ['e1', 'e2', 'e3', 'e4', 'e5', 'e6'].every(k => {
+          const ac = ea[k]?.basic?.ailmentConfig;
+          const bc = bestiaryById[k]?.ailmentConfig;
+          return ac && bc && !ea[k].basic.statusEffect && !ea[k].basic.statusEffects &&
+            JSON.stringify(ac) === JSON.stringify(bc);
+        });
+        const enemyActOk = ['e1', 'e2', 'e3', 'e4', 'e5', 'e6'].every(k => hasValidMeta(ea[k]?.basic)) &&
+          ailmentSyncOk &&
+          hasValidMeta(ea.e1?.charge) && ea.e1.charge.chargeTurns === 1 && ea.e1.charge.actionPriority === -2 &&
+          hasValidMeta(ea.e6?.charge) && ea.e6.charge.chargeTurns === 1 && ea.e6.charge.actionPriority === -2;
+
+        // 6. 1–6 隻站位 battlePosition 與定案一致且不重複，且前排 X > 後排 X（較近我方）
+        const expectedSlots = {
+          1: ['front:2'],
+          2: ['front:1', 'front:3'],
+          3: ['front:1', 'front:3', 'back:2'],
+          4: ['front:1', 'front:3', 'back:1', 'back:3'],
+          5: ['front:1', 'front:2', 'front:3', 'back:1', 'back:3'],
+          6: ['front:1', 'front:2', 'front:3', 'back:1', 'back:2', 'back:3']
+        };
+        let slotsPosOk = true;
+        for (let n = 1; n <= 6; n++) {
+          const list = GAME_DATA.encounters?.slots?.[n]?.positions || [];
+          const keys = list.map(e => `${e?.battlePosition?.row}:${e?.battlePosition?.col}`);
+          const unique = new Set(keys).size === n;
+          const match = keys.length === n && expectedSlots[n].every((k, i) => keys[i] === k);
+          const fronts = list.filter(e => e?.battlePosition?.row === 'front').map(e => e.pos[0]);
+          const backs = list.filter(e => e?.battlePosition?.row === 'back').map(e => e.pos[0]);
+          const geomOk = Math.max(...fronts) <= -2.2 && (backs.length === 0 || Math.min(...fronts) > Math.max(...backs));
+          if (!unique || !match || !geomOk) slotsPosOk = false;
+        }
+        const bossFormOk = ['boss_sand', 'boss_pharaoh'].every(fk => {
+          const f = GAME_DATA.formations?.[fk] || [];
+          return f[0]?.battlePosition?.row === 'back' && f[0]?.battlePosition?.col === 2 &&
+            f[1]?.battlePosition?.row === 'front' && f[1]?.battlePosition?.col === 1 &&
+            f[2]?.battlePosition?.row === 'front' && f[2]?.battlePosition?.col === 3;
+        });
+
+        // 7. resolveTargetScope 完整覆蓋單體、T 字、反 T 字、前排、後排、全體、邊位、死亡略過與不改輸入
+        const mockUnits = [
+          { id: 'f1', hp: 100, battlePosition: { row: 'front', col: 1 } },
+          { id: 'f2', hp: 100, battlePosition: { row: 'front', col: 2 } },
+          { id: 'f3', hp: 0,   battlePosition: { row: 'front', col: 3 } },
+          { id: 'b1', hp: 100, battlePosition: { row: 'back',  col: 1 } },
+          { id: 'b2', hp: 100, battlePosition: { row: 'back',  col: 2 } },
+          { id: 'b3', hp: 100, battlePosition: { row: 'back',  col: 3 } }
+        ];
+        const snapLen = mockUnits.length;
+        const ids = (arr) => arr.map(u => u.id).join(',');
+        const scopeOk =
+          ids(resolveTargetScope(mockUnits, mockUnits[1], 'single')) === 'f2' &&
+          ids(resolveTargetScope(mockUnits, mockUnits[1], 't_shape')) === 'f1,f2,b2' && // f3 死亡略過
+          ids(resolveTargetScope(mockUnits, mockUnits[0], 't_shape')) === 'f1,f2,b1' && // 左邊位略過 col 0
+          ids(resolveTargetScope(mockUnits, mockUnits[4], 'inverted_t_shape')) === 'f2,b1,b2,b3' &&
+          ids(resolveTargetScope(mockUnits, mockUnits[3], 'inverted_t_shape')) === 'f1,b1,b2' && // 後排左邊位
+          ids(resolveTargetScope(mockUnits, mockUnits[0], 'front_row')) === 'f1,f2' &&
+          ids(resolveTargetScope(mockUnits, mockUnits[0], 'back_row')) === 'b1,b2,b3' &&
+          ids(resolveTargetScope(mockUnits, mockUnits[0], 'all')) === 'f1,f2,b1,b2,b3' &&
+          mockUnits.length === snapLen;
+
+        // 8. 新文案無退役詞
+        const forbidden = ['隊長', '狂戰士', '精算', '守護型'];
+        const eaTexts = Object.values(ea).flatMap(x => [x.basic?.name, x.charge?.name].filter(Boolean));
+        const termsCleanOk = eaTexts.every(t => forbidden.every(f => !String(t).includes(f)));
+
+        return allMetaOk && basicAtkOk && guardOk && selfGuardOk && heavyAoeOk && healOk && enemyActOk && slotsPosOk && bossFormOk && scopeOk && termsCleanOk;
+      })(),
+      detail: '30 技能與 8 敵方行動（ailmentConfig 同步）metadata 合法、8 寵物 basicAttack、4 護衛擋刀、1–6 邏輯陣位與 resolveTargetScope 全部 PASS'
+    },
+    {
+      name: '33. 技能系統第 2 輪：category 判定、actionPriority、護衛攔截矩陣與 AI 護衛目標',
+      pass: (() => {
+        // 1. 6 個非攻擊技能 type === 'none' + 合成技能完整 metadata + icon fallback
+        const allSkills = [];
+        (GAME_DATA.party || []).forEach(p => {
+          (p.skills || []).forEach(s => allSkills.push(s));
+          (p.pet?.skills || []).forEach(s => allSkills.push(s));
+        });
+        Object.values(GAME_DATA.capturedPets || {}).forEach(cp => {
+          (cp.skills || []).forEach(s => allSkills.push(s));
+        });
+        const nonAtkIds = ['s_guard', 'ps_guard', 's_heal', 'ps_stoneguard', 'ps_bguard', 'ps_golem_wall'];
+        const nonAtkNoneOk = nonAtkIds.every(id => {
+          const sk = allSkills.find(s => s.id === id);
+          return sk && sk.type === 'none' && sk.weaknessType === 'none' && sk.category !== 'attack';
+        }) && allSkills.every(s => !['heal', 'guard', 'buff'].includes(s.type));
+
+        const synGuard = buildSyntheticSkillMeta('guard');
+        const synItem = buildSyntheticSkillMeta('item', { itemId: 'potion', name: '道具:生命藥水', icon: 'potion' });
+        const synSeal = buildSyntheticSkillMeta('seal');
+        const synTap = buildSyntheticSkillMeta('ally_tap', { type: 'sword' });
+        const synMetaOk = [synGuard, synItem, synSeal, synTap].every(sk =>
+          SKILL_ENUMS.majorClass.includes(sk.majorClass) &&
+          SKILL_ENUMS.category.includes(sk.category) &&
+          SKILL_ENUMS.range.includes(sk.range) &&
+          SKILL_ENUMS.weaknessType.includes(sk.weaknessType) &&
+          SKILL_ENUMS.targetSide.includes(sk.targetSide) &&
+          SKILL_ENUMS.targetScope.includes(sk.targetScope) &&
+          typeof sk.actionPriority === 'number'
+        );
+        const iconMapOk =
+          getSkillIconKey(allSkills.find(s => s.id === 's_heal')) === 'heal' &&
+          getSkillIconKey(allSkills.find(s => s.id === 'ps_guard')) === 'guard' &&
+          getSkillIconKey(allSkills.find(s => s.id === 's_guard')) === 'guard' &&
+          getSkillIconKey(synSeal) === 'seal' &&
+          getSkillIconKey(synItem) === 'potion';
+
+        // 2. actionPriority 佇列排序（固定 rng=0.5 消除亂敏，防禦 +3 先於高 2 敏普攻，重型 AOE -2 後於同敏普攻）
+        const fixedRng = () => 0.5;
+        const qParty = [
+          { id: 'qp1', hp: 100, agi: 10, bp: 0, boostLevel: 0, inParty: true, hasPet: false,
+            plannedActions: [{ actor: { id: 'qp1', hp: 100 }, skill: synGuard, isPet: false }] }, // eff 13
+          { id: 'qp2', hp: 100, agi: 12, bp: 0, boostLevel: 0, inParty: true, hasPet: false,
+            plannedActions: [{ actor: { id: 'qp2', hp: 100 }, skill: { id: 's_atk', actionPriority: 0 }, isPet: false }] }, // eff 12
+          { id: 'qp3', hp: 100, agi: 12, bp: 0, boostLevel: 0, inParty: true, hasPet: false,
+            plannedActions: [{ actor: { id: 'qp3', hp: 100 }, skill: { id: 's_multishot', actionPriority: -2 }, isPet: false }] } // eff 10
+        ];
+        const qEnemies = [
+          { id: 'qe1', spriteId: 'e1', hp: 100, agi: 11, charging: true } // charge actionPriority -2 -> eff 9
+        ];
+        const queue = CommandDispatcher.buildTurnQueue(qParty, qEnemies, fixedRng);
+        const prioOrderOk = queue.map(x => x.actor.id).join(',') === 'qp1,qp2,qp3,qe1' &&
+          getActionPriority(qEnemies[0], { isEnemy: true, actor: qEnemies[0], charging: true }) === -2;
+
+        // 3. 護衛攔截矩陣（單體物理近戰可擋；遠程物理／魔法／T字／倒T／前後排／全體／BOSS蓄力皆不可擋）
+        const gp = allSkills.find(s => s.id === 'ps_guard')?.guardProfile;
+        const ea = GAME_DATA.enemyActions || {};
+        const matrixOk = Boolean(gp) &&
+          canGuardInterceptAction(ea.e3?.basic, gp) === true &&
+          canGuardInterceptAction(ea.e5?.basic, gp) === true &&
+          canGuardInterceptAction(ea.e1?.basic, gp) === true &&
+          canGuardInterceptAction(ea.e2?.basic, gp) === false &&
+          canGuardInterceptAction(ea.e4?.basic, gp) === false &&
+          canGuardInterceptAction(ea.e6?.basic, gp) === false &&
+          canGuardInterceptAction(ea.e1?.charge, gp) === false &&
+          canGuardInterceptAction(ea.e6?.charge, gp) === false &&
+          canGuardInterceptAction({ majorClass: 'magic', range: 'melee', targetScope: 'single' }, gp) === false &&
+          canGuardInterceptAction({ majorClass: 'physical', range: 'melee', targetScope: 't_shape' }, gp) === false &&
+          canGuardInterceptAction({ majorClass: 'physical', range: 'melee', targetScope: 'inverted_t_shape' }, gp) === false &&
+          canGuardInterceptAction({ majorClass: 'physical', range: 'melee', targetScope: 'front_row' }, gp) === false &&
+          canGuardInterceptAction({ majorClass: 'physical', range: 'melee', targetScope: 'back_row' }, gp) === false &&
+          canGuardInterceptAction({ majorClass: 'physical', range: 'melee', targetScope: 'all' }, gp) === false;
+
+        // 4. 寵物技能清單顯示護衛技、預覽字串與死亡／石化不可護衛
+        const p1 = rt.partyState?.[0];
+        const pet1 = p1?.pet;
+        const petActiveSkills = pet1 ? getActiveSkillEntries(pet1) : [];
+        const guardShownOk = petActiveSkills.some(e => e.skill?.id === 'ps_guard');
+        const guardPreviewStr = p1 && pet1
+          ? formatActionPreview({ skill: allSkills.find(s => s.id === 'ps_guard'), allyTargetId: p1.id, targetId: p1.id, owner: p1 })
+          : '';
+        const previewOk = guardPreviewStr === `護衛擋刀 → ${p1?.name}`;
+
+        const deadGuard = { id: 'g_dead', hp: 0, statuses: { poison: 0, petrify: 0, confuse: 0 } };
+        const petrGuard = { id: 'g_petr', hp: 80, statuses: { poison: 0, petrify: 2, confuse: 0 } };
+        const tgtUnit = { id: 't1', hp: 100, isGuarding: false, statuses: { poison: 0, petrify: 0, confuse: 0 } };
+        const incapSkipOk =
+          findActiveGuardForTarget([{ guardUnit: deadGuard, targetId: 't1', guardProfile: gp }], tgtUnit, ea.e3?.basic) === null &&
+          findActiveGuardForTarget([{ guardUnit: petrGuard, targetId: 't1', guardProfile: gp }], tgtUnit, ea.e3?.basic) === null;
+
+        // 5. 單段傷害+異常轉移、2/3減傷、多段中途陣亡回退原目標、重複護衛僅最先者觸發
+        const g1 = { id: 'g1', hp: 100, statuses: { poison: 0, petrify: 0, confuse: 0 } };
+        const tA = { id: 'tA', hp: 100, isGuarding: false, statuses: { poison: 0, petrify: 0, confuse: 0 } };
+        const singleRes = resolveGuardedHitSequence({
+          originalTarget: tA,
+          activeGuards: [{ guardUnit: g1, targetId: 'tA', guardProfile: gp }],
+          enemyActionDef: ea.e3?.basic,
+          hitDamages: [30],
+          ailment: { key: 'poison', turns: 2 }
+        });
+        const singleTransferOk = singleRes.interceptedAny === true &&
+          g1.hp === 80 && tA.hp === 100 && singleRes.ailmentRecipient?.id === 'g1';
+
+        const gMulti1 = { id: 'gm1', hp: 25, statuses: { poison: 0, petrify: 0, confuse: 0 } };
+        const gMulti2 = { id: 'gm2', hp: 100, statuses: { poison: 0, petrify: 0, confuse: 0 } };
+        const tMulti = { id: 'tM', hp: 100, isGuarding: false, statuses: { poison: 0, petrify: 0, confuse: 0 } };
+        const multiRes = resolveGuardedHitSequence({
+          originalTarget: tMulti,
+          activeGuards: [
+            { guardUnit: gMulti1, targetId: 'tM', guardProfile: gp },
+            { guardUnit: gMulti2, targetId: 'tM', guardProfile: gp }
+          ],
+          enemyActionDef: ea.e3?.basic,
+          hitDamages: [30, 30, 30],
+          ailment: { key: 'petrify', turns: 2 }
+        });
+        // Hit0: gm1 takes 20 (hp 5), Hit1: gm1 takes 20 (hp 0), Hit2: returns to tM (takes 30, hp 70); gm2 untouched (hp 100)
+        const multiAndDupOk = gMulti1.hp === 0 && gMulti2.hp === 100 && tMulti.hp === 70 &&
+          multiRes.hits.length === 3 &&
+          multiRes.hits[0].recipient.id === 'gm1' &&
+          multiRes.hits[1].recipient.id === 'gm1' &&
+          multiRes.hits[2].recipient.id === 'tM' &&
+          multiRes.ailmentRecipient?.id === 'tM';
+
+        // 6. AI 護衛目標為友方 ID 且僅在單體物理近戰威脅存在時施放（不因魔法／遠程／Boss 蓄力護衛）
+        let aiGuardOk = false;
+        const p4 = rt.partyState?.find(u => u.id === 'p4');
+        if (p4 && p4.pet) {
+          const snapHp = p4.hp;
+          const snapPetHp = p4.pet.hp;
+          const snapAct = p4.plannedActions;
+          const snapPetAct = p4.pet.plannedAction;
+          const snapEnemies = rt.enemyState.slice();
+          try {
+            // (a) 物理近戰敵人 e3 + 主人低血 -> AI 寵物護衛主人且 targetId === p4.id
+            rt.enemyState.length = 0;
+            rt.enemyState.push({ id: 'ai_e3', spriteId: 'e3', name: '遺跡武裝骸骨', hp: 100, maxHp: 100, shield: 3, maxShield: 3, broken: false, isBoss: false, charging: false, weaknesses: ['earth'], statuses: {} });
+            p4.hp = Math.max(1, Math.floor(p4.maxHp * 0.35));
+            p4.pet.hp = p4.pet.maxHp;
+            decideAITeammateAction(p4);
+            const meleeGuarded = isAllyGuardSkill(p4.pet.plannedAction?.skill) &&
+              p4.pet.plannedAction?.targetId === p4.id &&
+              p4.pet.plannedAction?.allyTargetId === p4.id;
+
+            // (b) 僅遠程／魔法敵人 e2 + e4 -> 不應施放護衛
+            rt.enemyState.length = 0;
+            rt.enemyState.push(
+              { id: 'ai_e2', spriteId: 'e2', name: '劇毒仙人掌怪', hp: 100, maxHp: 100, shield: 3, maxShield: 3, broken: false, isBoss: false, charging: false, weaknesses: ['fire'], statuses: {} },
+              { id: 'ai_e4', spriteId: 'e4', name: '暗影幽靈', hp: 100, maxHp: 100, shield: 3, maxShield: 3, broken: false, isBoss: false, charging: false, weaknesses: ['fire'], statuses: {} }
+            );
+            decideAITeammateAction(p4);
+            const rangedNoGuard = !isAllyGuardSkill(p4.pet.plannedAction?.skill);
+
+            // (c) BOSS 蓄力中 (全體魔法) -> 不應施放護衛
+            rt.enemyState.length = 0;
+            rt.enemyState.push({ id: 'ai_boss', spriteId: 'e1', name: '荒漠狂暴沙魔', hp: 200, maxHp: 300, shield: 4, maxShield: 12, broken: false, isBoss: true, charging: true, weaknesses: ['water'], statuses: {} });
+            decideAITeammateAction(p4);
+            const bossChargeNoGuard = !isAllyGuardSkill(p4.pet.plannedAction?.skill);
+
+            aiGuardOk = meleeGuarded && rangedNoGuard && bossChargeNoGuard;
+          } finally {
+            p4.hp = snapHp;
+            p4.pet.hp = snapPetHp;
+            p4.plannedActions = snapAct;
+            p4.pet.plannedAction = snapPetAct;
+            rt.enemyState.length = 0;
+            snapEnemies.forEach(e => rt.enemyState.push(e));
+          }
+        }
+
+        // 7. 敵方基礎行動讀取 enemyActions（不再寫死荒漠猛襲）＋ hasInterceptablePhysicalMeleeThreat 準確
+        const enemyActReadOk =
+          getEnemyActionDef({ spriteId: 'e3', charging: false })?.name === GAME_DATA.enemyActions?.e3?.basic?.name &&
+          getEnemyActionDef({ spriteId: 'e2', charging: false })?.name === '毒針射擊' &&
+          getEnemyActionDef({ spriteId: 'e3', charging: false })?.name !== '荒漠猛襲' &&
+          hasInterceptablePhysicalMeleeThreat([{ spriteId: 'e3', hp: 50, broken: false, charging: false }]) === true &&
+          hasInterceptablePhysicalMeleeThreat([{ spriteId: 'e2', hp: 50, broken: false, charging: false }]) === false &&
+          hasInterceptablePhysicalMeleeThreat([{ spriteId: 'e1', hp: 50, broken: false, charging: true }]) === false;
+
+        return nonAtkNoneOk && synMetaOk && iconMapOk && prioOrderOk && matrixOk && guardShownOk && previewOk && incapSkipOk && singleTransferOk && multiAndDupOk && aiGuardOk && enemyActReadOk;
+      })(),
+      detail: '6 非攻擊技 type:none、actionPriority 排序、護衛攔截矩陣、多段陣亡回退＋重複護衛去重、AI 護衛目標與威脅判定全部 PASS'
+    },
+    {
+      name: '34. 技能系統第 3 輪：去遭遇橫幅、直達攻擊敵／我與寵物普攻啟用、一鍵防禦、單一道具清單、OK! 徽章與戰鬥金幣條驗證',
+      pass: (() => {
+        const p1 = rt.partyState?.[0];
+        if (!p1 || !p1.pet) return false;
+
+        // 1. 玩家普攻已改名「攻擊」（圖鑑與戰鬥一致，保留 2 段 sword 0.74）
+        const p1Atk = p1.skills?.find(s => s.id === 's_atk');
+        const playerAtkRenameOk = Boolean(
+          p1Atk && p1Atk.name === '攻擊' && p1Atk.hits === 2 && p1Atk.type === 'sword' &&
+          Math.abs((p1Atk.mult || 0) - 0.74) < 0.001 &&
+          getUnitBasicAttack(p1)?.id === 's_atk'
+        );
+
+        // 2. 寵物普攻 basicAttack 正式啟用，且水龍蜥「攻擊」不是護衛（護衛仍在技能清單中）
+        const petBasic = getUnitBasicAttack(p1.pet);
+        const petSkills = getActiveSkillEntries(p1.pet).map(e => e.skill);
+        const petBasicOk = Boolean(
+          petBasic && petBasic.id === 'basic_attack' && petBasic.name === '攻擊' &&
+          !isAllyGuardSkill(petBasic) && petBasic.mp === 0 && petBasic.hits === 1 &&
+          petSkills.some(s => isAllyGuardSkill(s))
+        );
+
+        // DOM 互動流程驗證（完整還原狀態）
+        const prevMode = gameState.mode;
+        const prevExec = rt.isExecuting;
+        const prevQueue = rt.selectableQueue;
+        const prevIdx = rt.currentSelectIdx;
+        const prevEnemies = rt.enemyState;
+        const prevTargetId = rt.currentTargetId;
+        const prevAtkMode = rt.attackTargetMode;
+        const prevTab = rt.currentCommandTab;
+        const prevStage = gameState.ui?.cmdPopoverStage;
+        const prevPending = gameState.ui?.cmdPendingAction;
+        const prevP1Acts = p1.plannedActions;
+        const prevPetAct = p1.pet.plannedAction;
+        const prevPot = gameState.inventory.potion;
+        const prevSeal = gameState.sealCards;
+        let flowOk = false;
+
+        try {
+          gameState.mode = 'BATTLE';
+          rt.isExecuting = false;
+          const mockE = [
+            { id: 'r3_e1', spriteId: 'e3', name: '遺跡武裝骸骨 A', baseName: '遺跡武裝骸骨', letterSuffix: 'A', hp: 80, maxHp: 100, shield: 3, maxShield: 3, broken: false, isBoss: false, weaknesses: ['sword'], statuses: {} },
+            { id: 'r3_b1', spriteId: 'e1', name: '荒漠狂暴沙魔 (BOSS)', baseName: '荒漠狂暴沙魔', hp: 200, maxHp: 300, shield: 6, maxShield: 6, broken: false, isBoss: true, weaknesses: ['water'], statuses: {} }
+          ];
+          rt.enemyState = mockE;
+          rt.currentTargetId = 'r3_e1';
+          rt.attackTargetMode = 'enemy';
+
+          p1.plannedActions = [{ actor: p1, isPet: false, skill: p1Atk, targetId: 'r3_e1', userConfirmed: false }];
+          p1.pet.plannedAction = { actor: p1.pet, owner: p1, isPet: true, skill: petBasic, targetId: 'r3_e1', userConfirmed: false };
+          rt.selectableQueue = [
+            { rowIdx: 0, unit: p1, actionRef: p1.plannedActions[0], title: `👑 ${p1.name} [主控]` },
+            { rowIdx: 0, unit: p1.pet, actionRef: p1.pet.plannedAction, title: `🐾 ${p1.pet.name} [主控寵物]` }
+          ];
+          rt.currentSelectIdx = 0;
+          closeCommandPopovers();
+
+          // 3. 戰鬥中頂部小資訊條只顯示金幣（不顯示封印卡與消耗品計數）
+          renderPartyPanel();
+          const walletBar = document.querySelector('#party-panel .party-wallet-bar');
+          const battleWalletGoldOnlyOk = Boolean(
+            walletBar &&
+            walletBar.textContent.includes('💰') &&
+            !walletBar.querySelector('.wallet-detail-items')
+          );
+
+          // 4. 玩家按「攻擊」直達 Stage 2，預設敵方、可切我方，切回敵方確認後換寵物重置為敵方
+          switchCommandTab('attack');
+          const atkDirectStage2 = gameState.ui?.cmdPopoverStage === 2 && gameState.ui?.cmdPendingAction?.kind === 'attack_enemy';
+          const atkDescPlayer = formatBattleDesc('tab', 'attack').text;
+          setAttackTargetMode('ally');
+          const atkSwitchedAlly = gameState.ui?.cmdPendingAction?.kind === 'attack_ally' &&
+            !document.getElementById('cmd-stage2-body')?.textContent.includes('HP');
+          setAttackTargetMode('enemy');
+          confirmCommandTarget('r3_e1');
+          const playerConfirmedAtk = p1.plannedActions[0].userConfirmed === true &&
+            p1.plannedActions[0].skill?.name === '攻擊' &&
+            rt.currentSelectIdx === 1 &&
+            rt.attackTargetMode === 'enemy';
+
+          // 寵物按「攻擊」確認後使用 basicAttack（非護衛），且全員確認後玩家卡出現 OK!、AI 卡無 OK!
+          switchCommandTab('attack');
+          const petAtkStage2 = gameState.ui?.cmdPopoverStage === 2 && gameState.ui?.cmdPendingAction?.kind === 'attack_enemy';
+          confirmCommandTarget('r3_e1');
+          const petConfirmedBasic = p1.pet.plannedAction.userConfirmed === true &&
+            p1.pet.plannedAction.skill?.id === 'basic_attack' &&
+            !isAllyGuardSkill(p1.pet.plannedAction.skill);
+
+          renderPartyPanel();
+          const rows = document.querySelectorAll('#party-panel .party-row');
+          const okBadgeShown = Boolean(rows[0]?.querySelector('.player-ok-badge'));
+          const noAiOkBadge = Array.from(rows).slice(1).every(r => !r.querySelector('.player-ok-badge'));
+
+          // 修改玩家指令時 OK! 暫時消失；點一次「防禦」立即確認（無 Stage 1/2 浮窗）且 OK! 恢復
+          selectRowUnit(0);
+          const okClearedOnEdit = !document.querySelector('#party-panel .party-row .player-ok-badge');
+          switchCommandTab('guard');
+          const oneClickDefendOk = Boolean(
+            gameState.ui?.cmdPopoverStage === 0 &&
+            p1.plannedActions[0].skill?.isGuard === true &&
+            p1.plannedActions[0].userConfirmed === true &&
+            document.querySelector('#party-panel .party-row .player-ok-badge')
+          );
+
+          // 5. 道具單一扁平清單：無分類標題、無對象下拉選單、數量 0 停用、消耗品進我方、封印卡進敵方
+          selectRowUnit(0);
+          gameState.inventory.potion = 0;
+          gameState.sealCards = 2;
+          switchCommandTab('item');
+          const itemRow = document.getElementById('item-action-row');
+          const sealRow = document.getElementById('seal-action-row');
+          const flatBtns = Array.from(itemRow?.querySelectorAll('.flat-item-btn') || []);
+          const potionBtn = flatBtns.find(b => b.dataset.arg === 'potion');
+          const breadBtn = flatBtns.find(b => b.dataset.arg === 'bread');
+          const sealBtn = flatBtns.find(b => b.dataset.descKind === 'seal');
+          const flatItemListOk = Boolean(
+            flatBtns.length === 4 &&
+            !itemRow?.querySelector('.item-sec-label') &&
+            !itemRow?.querySelector('select') &&
+            (!sealRow || sealRow.style.display === 'none') &&
+            potionBtn?.disabled === true &&
+            potionBtn?.textContent.includes('持有 0') &&
+            breadBtn?.disabled === false &&
+            sealBtn?.disabled === false
+          );
+          openCommandTargetPicker({ kind: 'item', itemId: 'bread' });
+          const consumableAllyOk = gameState.ui?.cmdPopoverStage === 2 &&
+            !document.getElementById('cmd-stage2-body')?.textContent.includes('HP');
+          openCommandTargetPicker({ kind: 'seal' });
+          const sealEnemyOk = gameState.ui?.cmdPopoverStage === 2 &&
+            Boolean(document.querySelector('#cmd-stage2-body .cmd-target-btn[disabled]')) &&
+            (document.getElementById('cmd-stage2-body')?.textContent.includes('BOSS 不可封印') || false);
+
+          flowOk = battleWalletGoldOnlyOk && atkDirectStage2 && atkDescPlayer.includes('攻擊') &&
+            atkSwitchedAlly && playerConfirmedAtk && petAtkStage2 && petConfirmedBasic &&
+            okBadgeShown && noAiOkBadge && okClearedOnEdit && oneClickDefendOk &&
+            flatItemListOk && consumableAllyOk && sealEnemyOk;
+        } finally {
+          gameState.mode = prevMode;
+          rt.isExecuting = prevExec;
+          rt.selectableQueue = prevQueue;
+          rt.currentSelectIdx = prevIdx;
+          rt.enemyState = prevEnemies;
+          rt.currentTargetId = prevTargetId;
+          rt.attackTargetMode = prevAtkMode;
+          rt.currentCommandTab = prevTab;
+          if (gameState.ui) {
+            gameState.ui.cmdPopoverStage = prevStage ?? 0;
+            gameState.ui.cmdPendingAction = prevPending ?? null;
+          }
+          p1.plannedActions = prevP1Acts;
+          p1.pet.plannedAction = prevPetAct;
+          gameState.inventory.potion = prevPot;
+          gameState.sealCards = prevSeal;
+          closeCommandPopovers();
+          renderPartyPanel();
+        }
+
+        return playerAtkRenameOk && petBasicOk && flowOk;
+      })(),
+      detail: '玩家/寵物普攻直達敵我目標與 basicAttack 啟用、水龍蜥攻擊非護衛、一鍵防禦、單一扁平道具清單（0 停用）、OK! 徽章與戰鬥金幣條全部 PASS'
     }
   ];
 

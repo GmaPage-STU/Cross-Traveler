@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GAME_DATA } from '../data/gameData.js';
-import { GAME_RULES, ensureStatuses, soundFX } from '../data/rules.js';
+import { GAME_RULES, buildSyntheticSkillMeta, ensureStatuses, getUnitBasicAttack, hasInterceptablePhysicalMeleeThreat, isAllyGuardSkill, isBuffSkill, isHealSkill, isNonAttackSkill, isSelfDefendSkill, soundFX } from '../data/rules.js';
 import { hooks } from '../core/hooks.js';
 import { gameState, rt } from '../core/state.js';
 import { CommandDispatcher } from '../core/dispatcher.js';
@@ -22,16 +22,11 @@ export function getResolvedAIProfile(aiType) {
   };
 }
 export function buildAIGuardSkill(isPet = false) {
-  return {
-    id: 's_guard',
-    name: '防禦姿態',
-    mp: 0,
-    type: 'guard',
-    isGuard: true,
+  return buildSyntheticSkillMeta('guard', {
     desc: isPet
       ? '本回合承受傷害減為 2/3'
       : '本回合承受傷害減為 2/3，並額外回復 +1 BP'
-  };
+  });
 }
 
 export function getCaptainPlannedSealTargetId() {
@@ -58,8 +53,14 @@ export function getShortEnemyLabel(targetId) {
 export function formatActionPreview(act) {
   if (!act || !act.skill) return '-';
   const sk = act.skill;
-  if (sk.isGuard || sk.type === 'guard' || sk.type === 'buff') return sk.name;
-  if (sk.type === 'heal') return `${sk.name} → 全隊`;
+  if (isAllyGuardSkill(sk)) {
+    const allyId = act.allyTargetId || act.targetId || act.owner?.id;
+    const ally = typeof hooks.findPartyUnitById === 'function' ? hooks.findPartyUnitById(allyId) : null;
+    const allyLabel = ally && ally.name ? ally.name : '隊友';
+    return `${sk.name} → ${allyLabel}`;
+  }
+  if (isSelfDefendSkill(sk) || isBuffSkill(sk)) return sk.name;
+  if (isHealSkill(sk)) return `${sk.name} → 全隊`;
   if (sk.isItem) {
     const itemName = String(sk.name || '').replace(/^道具[:：]\s*/, '');
     const ally = typeof hooks.findPartyUnitById === 'function' ? hooks.findPartyUnitById(act.allyTargetId) : null;
@@ -73,11 +74,11 @@ export function formatActionPreview(act) {
   if (sk.isAllyAttack) {
     const ally = typeof hooks.findPartyUnitById === 'function' ? hooks.findPartyUnitById(act.allyTargetId) : null;
     const allyLabel = ally && ally.name ? ally.name.slice(0, 3) : '隊友';
-    return `拍醒 → ${allyLabel}`;
+    return `攻擊 → ${allyLabel}`;
   }
   if (sk.aoe) return `${sk.name} → 全體`;
   const enLabel = getShortEnemyLabel(act.targetId);
-  const isBasicAtk = sk.id === 's_atk' || sk.name === '普通攻擊';
+  const isBasicAtk = sk.id === 's_atk' || sk.id === 'basic_attack' || sk.isBasicAttack || sk.name === '普通攻擊' || sk.name === '攻擊';
   const label = isBasicAtk ? '攻擊' : sk.name;
   return enLabel ? `${label} → ${enLabel}` : label;
 }
@@ -95,7 +96,7 @@ export function getUnitUsableSkills(unit, mpFloor = 0, opts = {}) {
   const allowAoe = opts.allowAoe !== false;
   const maxMpCost = typeof opts.maxMpCost === 'number' ? opts.maxMpCost : Infinity;
   return all.filter(s => {
-    if (!s || s.type === 'heal' || s.type === 'guard' || s.type === 'buff' || s.isGuard) return false;
+    if (!s || isNonAttackSkill(s)) return false;
     if (!allowAoe && s.aoe) return false;
     if ((s.mp || 0) > (unit.mp || 0)) return false;
     if ((s.mp || 0) > 0 && ((unit.mp || 0) - (s.mp || 0)) < mpFloor) return false;
@@ -105,9 +106,11 @@ export function getUnitUsableSkills(unit, mpFloor = 0, opts = {}) {
 }
 
 export function findBasicZeroMpAttack(unit) {
+  const basic = getUnitBasicAttack(unit);
+  if (basic && !isNonAttackSkill(basic)) return basic;
   const all = Array.isArray(unit?.skills) ? unit.skills : [];
-  return all.find(s => s && (s.mp || 0) === 0 && s.type !== 'heal' && s.type !== 'guard' && s.type !== 'buff' && !s.isGuard)
-    || all.find(s => s && s.type !== 'heal' && s.type !== 'guard' && s.type !== 'buff' && !s.isGuard)
+  return all.find(s => s && (s.mp || 0) === 0 && !isNonAttackSkill(s))
+    || all.find(s => s && !isNonAttackSkill(s))
     || all[0];
 }
 
@@ -182,30 +185,50 @@ export function decideAIPetAction(p, profile, masterActionType, masterTarget, sa
   if (!p.hasPet || !p.pet || p.pet.hp <= 0) return;
   const pet = p.pet;
   const syn = profile.petSynergy || {};
-  const guardSkill = pet.skills.find(s => s && (s.type === 'guard' || s.isGuard));
-  const attackSkills = pet.skills.filter(s => s && s.type !== 'guard' && !s.isGuard && (s.mp || 0) <= (pet.mp || 0));
-  const fallbackAtk = attackSkills[0] || pet.skills[0];
+  const guardSkill = pet.skills.find(s => isAllyGuardSkill(s));
+  const basicAtk = getUnitBasicAttack(pet);
+  const rawAttackSkills = pet.skills.filter(s => s && !isNonAttackSkill(s) && (s.mp || 0) <= (pet.mp || 0));
+  const attackSkills = basicAtk ? [basicAtk, ...rawAttackSkills] : rawAttackSkills;
+  const fallbackAtk = basicAtk || rawAttackSkills[0] || pet.skills[0];
 
   let chosenSkill = fallbackAtk;
   let chosenTarget = masterTarget || safeCandidates[0] || rt.enemyState.find(e => e.hp > 0);
 
-  // 1. 封印保護：無其他安全目標時，寵物改護衛或防禦避免誤殺封印目標
-  if (sealActive && safeCandidates.length === 0) {
-    chosenSkill = guardSkill || buildAIGuardSkill(true);
+  // 檢查是否已有其他我方寵物護衛同一主人，避免重複浪費護衛
+  const ownerAlreadyGuarded = Array.isArray(rt.partyState) && rt.partyState.some(m =>
+    m && m.inParty !== false && m.hasPet && m.pet && m.pet.hp > 0 && m.pet.id !== pet.id &&
+    m.pet.plannedAction && isAllyGuardSkill(m.pet.plannedAction.skill) &&
+    (m.pet.plannedAction.allyTargetId === p.id || m.pet.plannedAction.targetId === p.id)
+  );
+  // 僅當場上存在可攔截的單體物理近戰敵人（非蓄力、非破防）時才啟用護衛擋刀
+  const hasPhysicalMeleeThreat = hasInterceptablePhysicalMeleeThreat(rt.enemyState || []);
+  const canGuardOwner = Boolean(guardSkill && hasPhysicalMeleeThreat && !ownerAlreadyGuarded);
+
+  const submitPetGuard = (skillObj, allyId) => {
     pet.plannedAction = { actor: pet, owner: p, isPet: true };
-    CommandDispatcher.submit(p.id, pet.plannedAction, { skill: chosenSkill, targetId: chosenTarget?.id || null }, 'ai');
+    CommandDispatcher.submit(p.id, pet.plannedAction, {
+      skill: skillObj,
+      targetId: allyId,
+      allyTargetId: allyId
+    }, 'ai');
+  };
+
+  // 1. 封印保護：無其他安全目標時，避免誤殺封印目標（有物理近戰威脅則護衛主人，否則改自保防禦姿態）
+  if (sealActive && safeCandidates.length === 0) {
+    if (canGuardOwner) {
+      submitPetGuard(guardSkill, p.id);
+    } else {
+      submitPetGuard(buildAIGuardSkill(true), pet.id);
+    }
     return;
   }
 
-  // 2. 主人本回合補血或防禦時，依 petSynergy.onMasterSupport 決定護衛或補刀
+  // 2. 主人低血線或支援回合時，僅在存在單體物理近戰威脅且無人重複護衛時才施放護衛（不因 BOSS 蓄力全體魔法而護衛）
   const ownerHpRatio = p.hp / Math.max(1, p.maxHp);
-  const needOwnerGuard = Boolean(guardSkill) && (
-    (syn.guardOnChargingBoss && Boolean(chargingBoss)) ||
-    (syn.guardOwnerHpRatio > 0 && ownerHpRatio < syn.guardOwnerHpRatio)
-  );
+  const needOwnerGuard = canGuardOwner && (syn.guardOwnerHpRatio > 0 && ownerHpRatio < syn.guardOwnerHpRatio);
 
   if (masterActionType === 'heal' || masterActionType === 'defend') {
-    if (syn.onMasterSupport === 'guard' && guardSkill) {
+    if (syn.onMasterSupport === 'guard' && canGuardOwner) {
       chosenSkill = guardSkill;
     } else if (syn.onMasterSupport === 'finish' && safeCandidates.length > 0) {
       const lowTarget = [...safeCandidates].sort((a, b) => (a.hp / a.maxHp) - (b.hp / b.maxHp))[0];
@@ -213,10 +236,10 @@ export function decideAIPetAction(p, profile, masterActionType, masterTarget, sa
         chosenTarget = lowTarget;
         const weakSk = attackSkills.find(s => Array.isArray(lowTarget.weaknesses) && lowTarget.weaknesses.includes(s.type));
         chosenSkill = weakSk || attackSkills.sort((a, b) => (b.mult || 1) * (b.hits || 1) - (a.mult || 1) * (a.hits || 1))[0] || fallbackAtk;
-      } else if (guardSkill) {
+      } else if (canGuardOwner) {
         chosenSkill = guardSkill;
       }
-    } else if (guardSkill && needOwnerGuard) {
+    } else if (needOwnerGuard) {
       chosenSkill = guardSkill;
     }
   } else if (needOwnerGuard) {
@@ -232,6 +255,11 @@ export function decideAIPetAction(p, profile, masterActionType, masterTarget, sa
       const weakSk = attackSkills.find(s => chosenTarget.weaknesses.includes(s.type));
       if (weakSk) chosenSkill = weakSk;
     }
+  }
+
+  if (isAllyGuardSkill(chosenSkill)) {
+    submitPetGuard(chosenSkill, p.id);
+    return;
   }
 
   pet.plannedAction = { actor: pet, owner: p, isPet: true };
@@ -262,7 +290,7 @@ export function decideAITeammateAction(p, forcedTargetId = null, options = {}) {
   const activeParty = rt.partyState.filter(m => m && m.inParty !== false && m.hp > 0);
   const lowestAlly = [...activeParty].sort((a, b) => (a.hp / a.maxHp) - (b.hp / b.maxHp))[0] || p;
   const lowestAllyRatio = lowestAlly ? (lowestAlly.hp / Math.max(1, lowestAlly.maxHp)) : 1;
-  const healSkill = (p.skills || []).find(s => s && s.type === 'heal');
+  const healSkill = (p.skills || []).find(s => isHealSkill(s));
   const canHeal = Boolean(healSkill && p.mp >= healSkill.mp);
 
   CommandDispatcher.setBoost(p, 0, 'ai');
@@ -393,7 +421,7 @@ export function decideAITeammateAction(p, forcedTargetId = null, options = {}) {
     const remMp = Math.max(0, (p.mp || 0) - (firstSkill?.mp || 0));
     const basic = findBasicZeroMpAttack(p);
     const secondPool = (p.skills || []).filter(s =>
-      s && s.id !== firstSkill?.id && s.type !== 'heal' && s.type !== 'guard' && s.type !== 'buff' && !s.isGuard &&
+      s && s.id !== firstSkill?.id && !isNonAttackSkill(s) &&
       (!s.aoe || allowAoe) && (s.mp || 0) <= remMp && ((remMp - (s.mp || 0)) >= mpFloor || (s.mp || 0) === 0)
     );
     secondSkill = secondPool.sort((a, b) => (b.mult || 1) * (b.hits || 1) - (a.mult || 1) * (a.hits || 1))[0] || basic;
@@ -425,7 +453,7 @@ export function decideAITeammateAction(p, forcedTargetId = null, options = {}) {
     barkKey = 'boostBroken';
   } else if (boostLv >= 2 && profile.barks?.boostMax) {
     barkKey = 'boostMax';
-  } else if ((firstSkill?.mp || 0) === 0 && p.skills?.some(s => (s.mp || 0) > 0 && s.type !== 'heal')) {
+  } else if ((firstSkill?.mp || 0) === 0 && p.skills?.some(s => (s.mp || 0) > 0 && !isHealSkill(s))) {
     barkKey = profile.barks?.mpReserve ? 'mpReserve' : 'mpFallback';
   } else if (firstSkill?.aoe && profile.barks?.aoeShred) {
     barkKey = 'aoeShred';

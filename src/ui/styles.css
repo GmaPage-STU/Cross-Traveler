@@ -5999,3 +5999,40 @@ body.mode-battle .cmd-target-row-top > span:last-child {
     padding: 6px 2px;
   }
 }
+
+/* 技能系統第 3 輪：玩家卡 OK! 徽章、單一扁平道具清單與攻擊敵方／我方切換 */
+.unit-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.player-ok-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  height: 15px;
+  border-radius: 3px;
+  background: rgba(56, 142, 60, 0.28);
+  border: 1px solid rgba(129, 199, 132, 0.72);
+  color: #b9f6ca;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  line-height: 1;
+}
+.flat-item-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+}
+.flat-item-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  filter: grayscale(0.4);
+}
+.atk-stage2-toggle {
+  margin-bottom: 6px;
+}

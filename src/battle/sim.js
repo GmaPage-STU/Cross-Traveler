@@ -1,6 +1,6 @@
 import { generateRandomEncounter } from './encounterGen.js';
 import { GAME_DATA } from '../data/gameData.js';
-import { applyDerivedStatsToUnit, calcCrystalMultiplier, resolveUnitCrystalElements } from '../data/rules.js';
+import { applyDerivedStatsToUnit, calcCrystalMultiplier, findActiveGuardForTarget, getActionPriority, getEnemyActionDef, getUnitBasicAttack, hasInterceptablePhysicalMeleeThreat, isAllyGuardSkill, isHealSkill, isNonAttackSkill, isSelfDefendSkill, resolveGuardedHitSequence, resolveUnitCrystalElements } from '../data/rules.js';
 import { rt } from '../core/state.js';
 import { CommandDispatcher } from '../core/dispatcher.js';
 import { decideAITeammateAction } from './ai.js';
@@ -59,13 +59,19 @@ export function decideSimCaptainAction(p1, simEnemies, rng) {
   CommandDispatcher.submit(p1.id, p1.plannedActions[0], { skill, targetId: target.id }, 'local');
 
   if (p1.hasPet && p1.pet && p1.pet.hp > 0) {
-    const petGuard = p1.pet.skills.find(s => s.type === 'guard');
-    const petAtk = p1.pet.skills.find(s => s.type !== 'guard' && (s.mp || 0) <= p1.pet.mp) || p1.pet.skills[0];
-    const useGuard = Boolean(chargingBoss && (p1.hp / p1.maxHp) < 0.55 && petGuard);
+    const petGuard = p1.pet.skills.find(s => isAllyGuardSkill(s));
+    const petBasic = getUnitBasicAttack(p1.pet);
+    const petAttackSkills = p1.pet.skills.filter(s => s && !isNonAttackSkill(s) && (s.mp || 0) <= p1.pet.mp);
+    const allPetAtks = petBasic ? [petBasic, ...petAttackSkills] : petAttackSkills;
+    const petWeakAtk = allPetAtks.find(s => weak.includes(s.type));
+    const petAtk = petWeakAtk || petAttackSkills[0] || petBasic || p1.pet.skills[0];
+    const hasMeleeThreat = hasInterceptablePhysicalMeleeThreat(simEnemies);
+    const useGuard = Boolean(hasMeleeThreat && (p1.hp / p1.maxHp) < 0.55 && petGuard);
     p1.pet.plannedAction = { actor: p1.pet, owner: p1, isPet: true };
     CommandDispatcher.submit(p1.id, p1.pet.plannedAction, {
       skill: useGuard ? petGuard : petAtk,
-      targetId: target.id
+      targetId: useGuard ? p1.id : target.id,
+      allyTargetId: useGuard ? p1.id : undefined
     }, 'local');
   }
 }
@@ -90,8 +96,9 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216, opts = {
 
   const rollAilmentSim = (enemy) => {
     const srcId = enemy.spriteId || enemy.templateKey || enemy.id;
+    const actionDef = getEnemyActionDef(enemy, { charging: false });
     const entry = (GAME_DATA.bestiary || []).find(m => m.id === srcId);
-    const cfg = enemy.ailmentConfig || entry?.ailmentConfig;
+    const cfg = enemy.ailmentConfig || actionDef?.ailmentConfig || entry?.ailmentConfig;
     if (!cfg || !cfg.chance || !Array.isArray(cfg.pool) || cfg.pool.length === 0) return null;
     if (rng() >= cfg.chance) return null;
     const totalW = cfg.pool.reduce((s, it) => s + (it.weight || 1), 0);
@@ -175,33 +182,61 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216, opts = {
             }
           }
 
-          // 2. 組裝行動佇列（使用 seeded rng 亂敏）
+          // 2. 組裝行動佇列（使用 seeded rng 亂敏＋actionPriority；並依佇列順序登錄護衛）
           const queue = [];
           simParty.forEach(p => {
             if (p.inParty === false || p.hp <= 0) return;
             const boostLv = p.boostLevel || 0;
             p.bp = Math.max(0, p.bp - boostLv);
-            p.isGuarding = Boolean(p.plannedActions?.some(a => a.skill?.isGuard || a.skill?.type === 'guard'));
+            p.isGuarding = Boolean(p.plannedActions?.some(a => a.skill?.isGuard));
             (p.plannedActions || []).forEach((act, idx) => {
+              const prio = getActionPriority(act.skill);
               queue.push({
                 ...act,
                 boostLv: idx === 0 ? boostLv : Math.max(0, boostLv - 1),
-                sortAgi: p.agi + (Math.floor(rng() * 3) - 1) - idx
+                actionPriority: prio,
+                sortAgi: p.agi + prio + (Math.floor(rng() * 3) - 1) - idx
               });
             });
             if (p.hasPet && p.pet && p.pet.hp > 0 && p.pet.plannedAction) {
-              p.pet.isGuarding = Boolean(p.pet.plannedAction.skill?.isGuard || p.pet.plannedAction.skill?.type === 'guard');
+              p.pet.isGuarding = Boolean(p.pet.plannedAction.skill?.isGuard);
+              const petPrio = getActionPriority(p.pet.plannedAction.skill);
               queue.push({
                 ...p.pet.plannedAction,
                 boostLv: 0,
-                sortAgi: p.pet.agi + (Math.floor(rng() * 3) - 1)
+                actionPriority: petPrio,
+                sortAgi: p.pet.agi + petPrio + (Math.floor(rng() * 3) - 1)
               });
             }
           });
           simEnemies.forEach(e => {
-            if (e.hp > 0) queue.push({ actor: e, isEnemy: true, sortAgi: e.agi + (Math.floor(rng() * 3) - 1) });
+            if (e.hp > 0) {
+              const ePrio = getActionPriority(e, { isEnemy: true, actor: e, charging: Boolean(e.charging) });
+              queue.push({
+                actor: e,
+                isEnemy: true,
+                actionPriority: ePrio,
+                sortAgi: e.agi + ePrio + (Math.floor(rng() * 3) - 1)
+              });
+            }
           });
           queue.sort((a, b) => b.sortAgi - a.sortAgi);
+
+          const activeGuards = [];
+          for (const qAct of queue) {
+            if (qAct.isEnemy || !qAct.actor || qAct.actor.hp <= 0) continue;
+            if (isAllyGuardSkill(qAct.skill)) {
+              const targetAllyId = qAct.allyTargetId || qAct.targetId || qAct.owner?.id || null;
+              if (targetAllyId && targetAllyId !== qAct.actor.id) {
+                activeGuards.push({
+                  guardUnit: qAct.actor,
+                  targetId: targetAllyId,
+                  skill: qAct.skill,
+                  guardProfile: qAct.skill.guardProfile
+                });
+              }
+            }
+          }
 
           // 3. 依序結算行動
           for (const act of queue) {
@@ -217,13 +252,13 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216, opts = {
                 bossUltTriggers++;
                 simParty.forEach(p => {
                   if (p.inParty === false || p.hp <= 0) return;
-                  const hasBuffDef = p.plannedActions?.some(a => a.skill?.type === 'buff');
+                  const hasBuffDef = p.plannedActions?.some(a => isSelfDefendSkill(a.skill) && !a.skill?.isGuard);
                   const mult = hasBuffDef ? rCombat.bossUltDefendMult : (p.isGuarding ? (2 / 3) : 1.0);
                   const defC = calcCrystalMultiplier(resolveUnitCrystalElements(enemy), resolveUnitCrystalElements(p, p.id === 'p1' ? GAME_DATA.equipment?.startingEquipped : null));
                   const dmg = Math.max(1, Math.round((rCombat.bossUltBaseDmgMin + rng() * rCombat.bossUltBaseDmgRand) * mult * defC));
                   p.hp = Math.max(1, Math.round(p.hp - dmg));
                   if (p.hasPet && p.pet.hp > 0) {
-                    const petG = Boolean(p.pet.isGuarding || p.pet.plannedAction?.skill?.type === 'guard');
+                    const petG = Boolean(p.pet.isGuarding);
                     const petC = calcCrystalMultiplier(resolveUnitCrystalElements(enemy), resolveUnitCrystalElements(p.pet));
                     const pDmg = Math.max(1, Math.round((rCombat.bossUltPetBaseDmgMin + rng() * rCombat.bossUltPetBaseDmgRand) * (petG ? (2 / 3) : 1.0) * petC));
                     p.pet.hp = Math.max(1, Math.round(p.pet.hp - pDmg));
@@ -234,22 +269,32 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216, opts = {
               const aliveParty = simParty.filter(p => p.inParty !== false && p.hp > 0);
               if (aliveParty.length === 0) break;
               const victimPlayer = aliveParty[Math.floor(rng() * aliveParty.length)];
-              let actualVictim = victimPlayer;
-              let guarded = false;
-              if (victimPlayer.hasPet && victimPlayer.pet.hp > 0 && rng() < rCombat.petGuardChance) {
-                actualVictim = victimPlayer.pet;
-                guarded = true;
-              }
-              const defC = guarded ? resolveUnitCrystalElements(actualVictim) : resolveUnitCrystalElements(actualVictim, actualVictim.id === 'p1' ? GAME_DATA.equipment?.startingEquipped : null);
+              const enemyActionDef = getEnemyActionDef(enemy, { charging: false }) || {
+                name: '猛襲',
+                majorClass: 'physical',
+                range: 'melee',
+                targetScope: 'single'
+              };
+              const activeGuard = findActiveGuardForTarget(activeGuards, victimPlayer, enemyActionDef);
+              const guarded = Boolean(activeGuard);
+              const actualVictim = guarded ? activeGuard.guardUnit : victimPlayer;
+              const defC = guarded
+                ? resolveUnitCrystalElements(actualVictim)
+                : resolveUnitCrystalElements(actualVictim, actualVictim.id === 'p1' ? GAME_DATA.equipment?.startingEquipped : null);
               const eMult = calcCrystalMultiplier(enemy.crystal, defC);
               const vSt = actualVictim.statuses;
               const petrifyDef = vSt.petrify > 0 ? rCombat.petrifyPhysDefMult : 1.0;
               const rawEDmg = Math.max(1, Math.round((rCombat.enemyBaseDmgMin + rng() * rCombat.enemyBaseDmgRand) * (enemy.encounterAtkMult ?? 1.0) * eMult * petrifyDef));
-              const dmg = actualVictim.isGuarding ? Math.max(1, Math.round((rawEDmg * 2) / 3)) : rawEDmg;
-              actualVictim.hp = Math.max(0, Math.round(actualVictim.hp - dmg));
-              if (actualVictim.hp > 0) {
-                const inf = rollAilmentSim(enemy);
-                if (inf && vSt[inf.key] !== undefined) vSt[inf.key] = inf.turns;
+              const inf = rollAilmentSim(enemy);
+              const seqRes = resolveGuardedHitSequence({
+                originalTarget: victimPlayer,
+                activeGuards,
+                enemyActionDef,
+                hitDamages: [rawEDmg],
+                ailment: inf
+              });
+              if (seqRes.ailmentRecipient && inf && seqRes.ailmentRecipient.statuses?.[inf.key] !== undefined) {
+                seqRes.ailmentRecipient.statuses[inf.key] = inf.turns;
               }
             } else {
               const actor = act.actor;
@@ -287,7 +332,7 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216, opts = {
 
               if (actor.mp >= (skill.mp || 0)) actor.mp -= (skill.mp || 0);
 
-              if (skill.type === 'heal') {
+              if (isHealSkill(skill)) {
                 simParty.forEach(p => {
                   if (p.inParty !== false && p.hp > 0) {
                     const hAmt = Math.max(1, Math.round(rCombat.healBase * (1 + boost * rCombat.healBoostStep)));
@@ -299,12 +344,13 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216, opts = {
                 });
                 continue;
               }
-              if (skill.isGuard || skill.type === 'guard') {
+              if (isAllyGuardSkill(skill)) continue;
+              if (skill.isGuard) {
                 actor.isGuarding = true;
                 if (!act.isPet) actor.bp = Math.min(rCombat.maxBp, (actor.bp || 0) + 1);
                 continue;
               }
-              if (skill.type === 'buff') continue;
+              if (isSelfDefendSkill(skill)) continue;
 
               const targets = skill.aoe
                 ? simEnemies.filter(e => e.hp > 0)
@@ -312,7 +358,7 @@ export function runBalanceSim(runsPerFormation = 1000, seed = 20261216, opts = {
               if (targets.length === 0) continue;
 
               const isCombo = act.isPet && act.owner && act.owner.plannedActions?.[0]?.targetId === targets[0].id;
-              const totalHits = (skill.hits || 1) + ((skill.id === 's_atk' || skill.isBasicAttack) ? boost : 0);
+              const totalHits = (skill.hits || 1) + ((skill.id === 's_atk' || skill.id === 'basic_attack' || skill.isBasicAttack) ? boost : 0);
 
               for (let h = 0; h < totalHits; h++) {
                 for (let tIdx = 0; tIdx < targets.length; tIdx++) {

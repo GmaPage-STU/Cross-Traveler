@@ -106,7 +106,14 @@ export function generateRandomEncounter(options = {}) {
     const scaledHpScale = Number(((tpl.hpScale || 2.5) * (scaleCfg.hpMult || 1.0)).toFixed(4));
     const perGold = Math.max(1, Math.round(((tpl.goldReward || 75) * 3 * (scaleCfg.rewardTotalMult || 1.0)) / count));
     const perExp = Math.max(1, Math.round(((tpl.expReward || 55) * 3 * (scaleCfg.rewardTotalMult || 1.0)) / count));
-    const pos = positions[idx] || [-3.8, 0, 0];
+    const slotEntry = positions[idx] || { pos: [-2.8, 0, -0.2], battlePosition: { row: 'front', col: 2 } };
+    const pos = Array.isArray(slotEntry) ? slotEntry : (slotEntry.pos || [-2.8, 0, -0.2]);
+    const battlePosition = Array.isArray(slotEntry)
+      ? { row: 'front', col: Math.min(3, idx + 1) }
+      : {
+          row: slotEntry.battlePosition?.row === 'back' ? 'back' : 'front',
+          col: Number(slotEntry.battlePosition?.col) || Math.min(3, idx + 1)
+        };
 
     return {
       ...tpl,
@@ -120,6 +127,7 @@ export function generateRandomEncounter(options = {}) {
       encounterAtkMult: Number(scaleCfg.atkMult || 1.0),
       slotScaleMult,
       pos: [pos[0], pos[1], pos[2]],
+      battlePosition,
       goldReward: perGold,
       expReward: perExp,
       broken: false,

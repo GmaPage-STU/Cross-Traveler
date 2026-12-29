@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BESTIARY_CATALOG, CAPTURED_MONSTER_TEMPLATES, ENEMY_FORMATIONS, GAME_DATA, ITEM_CATALOG, PARTY_TEMPLATE, STATUS_META } from '../data/gameData.js';
-import { GAME_RULES, PIXEL_ICONS, applyDerivedStatsToUnit, applyGuardDamageReduction, calcCaptureRate, calcCrystalMultiplier, clearUnitStatuses, ensureStatuses, formatCrystalLabel, recordBestiary, resolveUnitCrystalElements, rollPetIndividualVariance, soundFX } from '../data/rules.js';
+import { GAME_RULES, PIXEL_ICONS, applyDerivedStatsToUnit, applyGuardDamageReduction, calcCaptureRate, calcCrystalMultiplier, clearUnitStatuses, ensureStatuses, findActiveGuardForTarget, formatCrystalLabel, getEnemyActionDef, getUnitBasicAttack, isAllyGuardSkill, isHealSkill, isSelfDefendSkill, recordBestiary, resolveGuardedHitSequence, resolveUnitCrystalElements, rollPetIndividualVariance, soundFX } from '../data/rules.js';
 import { hooks } from '../core/hooks.js';
 import { gameState, owKeys, rt, syncActivePetToBag } from '../core/state.js';
 import { CommandDispatcher } from '../core/dispatcher.js';
@@ -35,6 +35,7 @@ export function initPartyBattleUnits() {
     ensureStatuses(p);
     p.boostLevel = 0;
     p.basePos = new THREE.Vector3(heroX[idx], 0, heroZ[idx]);
+    p.battlePosition = { row: 'back', col: idx + 1 };
     const heroObj = createAnimatedBillboardUnit(p.id, BATTLE_HERO_SCALE);
     p.mesh = heroObj.mesh;
     p.animator = heroObj.animator;
@@ -44,6 +45,7 @@ export function initPartyBattleUnits() {
     if (p.pet) {
       ensureStatuses(p.pet);
       p.pet.basePos = new THREE.Vector3(petX[idx], 0, petZ[idx]);
+      p.pet.battlePosition = { row: 'front', col: idx + 1 };
       const petSpriteId = p.pet.sourceUnitId || p.pet.id;
       const petObj = createAnimatedBillboardUnit(petSpriteId, BATTLE_PET_SCALE, { isElite: Boolean(p.pet.isElite) });
       p.pet.mesh = petObj.mesh;
@@ -126,8 +128,11 @@ export function startBattleEncounter(formationOrPayload = 'boss_sand', keepParty
   const overlayEl = document.getElementById('enemy-overlays');
   if (overlayEl) overlayEl.innerHTML = '';
 
-  rt.enemyState.forEach(e => {
+  rt.enemyState.forEach((e, eIdx) => {
     const spriteKey = e.spriteId || e.templateKey || e.id;
+    if (!e.battlePosition || !e.battlePosition.row || !Number.isFinite(Number(e.battlePosition.col))) {
+      e.battlePosition = { row: e.isBoss ? 'back' : 'front', col: e.isBoss ? 2 : Math.min(3, eIdx + 1) };
+    }
     recordBestiary(spriteKey, 'seen');
 
     e.basePos = new THREE.Vector3(e.pos[0], e.pos[1], e.pos[2]);
@@ -693,21 +698,26 @@ export function prepareCommandPhase() {
     rt.currentTargetId = validTarget.id;
   }
 
+  rt.attackTargetMode = 'enemy';
   rt.selectableQueue = [];
   rt.partyState.forEach((p, idx) => {
     if (p.inParty === false || p.hp <= 0) return;
     if (!p.isAI) {
       CommandDispatcher.setBoost(p, 0, 'local');
-      const defaultSkill = p.skills[0];
-      if (p.hasPet && p.pet.hp > 0) {
+      const defaultSkill = getUnitBasicAttack(p) || p.skills[0];
+      if (p.hasPet && p.pet && p.pet.hp > 0) {
+        const petDefaultSkill = getUnitBasicAttack(p.pet) || p.pet.skills[0];
+        const petPetrified = ensureStatuses(p.pet).petrify > 0;
         p.plannedActions = [{ actor: p, isPet: false }];
         p.pet.plannedAction = { actor: p.pet, owner: p, isPet: true };
         CommandDispatcher.submit(p.id, p.plannedActions[0], { skill: defaultSkill, targetId: rt.currentTargetId }, 'local');
-        CommandDispatcher.submit(p.id, p.pet.plannedAction, { skill: p.pet.skills[1], targetId: rt.currentTargetId }, 'local');
+        CommandDispatcher.submit(p.id, p.pet.plannedAction, { skill: petDefaultSkill, targetId: rt.currentTargetId }, 'local');
         p.plannedActions[0].userConfirmed = false;
-        p.pet.plannedAction.userConfirmed = false;
+        p.pet.plannedAction.userConfirmed = petPetrified;
         rt.selectableQueue.push({ rowIdx: idx, unit: p, actionRef: p.plannedActions[0], title: `👑 ${p.name} [主控]` });
-        rt.selectableQueue.push({ rowIdx: idx, unit: p.pet, actionRef: p.pet.plannedAction, title: `🐾 ${p.pet.name} [主控寵物]` });
+        if (!petPetrified) {
+          rt.selectableQueue.push({ rowIdx: idx, unit: p.pet, actionRef: p.pet.plannedAction, title: `🐾 ${p.pet.name} [主控寵物]` });
+        }
       } else {
         p.plannedActions = [{ actor: p, isPet: false }, { actor: p, isPet: false }];
         CommandDispatcher.submit(p.id, p.plannedActions[0], { skill: defaultSkill, targetId: rt.currentTargetId }, 'local');
@@ -751,14 +761,30 @@ export async function executeTurn() {
   // 透過 CommandDispatcher 統一組裝並依敏捷排序本回合行動佇列
   const actionQueue = CommandDispatcher.buildTurnQueue(rt.partyState, rt.enemyState);
 
-  // 任務 2.6.3: 回合開始即刻生效防禦姿態（確保先手高速敵人攻擊也套用 2/3 減傷）
+  // 任務 2.6.3 + 技能系統第 2 輪：回合確認後即刻生效自保防禦姿態與護衛擋刀（依行動佇列順序登錄，持續 1 回合）
   rt.partyState.forEach(p => {
     if (p.inParty === false) { p.isGuarding = false; if (p.pet) p.pet.isGuarding = false; return; }
-    p.isGuarding = Boolean(p.hp > 0 && p.plannedActions?.some(a => a.skill?.isGuard || a.skill?.type === 'guard'));
+    p.isGuarding = Boolean(p.hp > 0 && p.plannedActions?.some(a => a.skill?.isGuard));
     if (p.hasPet && p.pet) {
-      p.pet.isGuarding = Boolean(p.pet.hp > 0 && (p.pet.plannedAction?.skill?.isGuard || p.pet.plannedAction?.skill?.type === 'guard'));
+      p.pet.isGuarding = Boolean(p.pet.hp > 0 && p.pet.plannedAction?.skill?.isGuard);
     }
   });
+  const activeGuards = [];
+  for (const qAct of actionQueue) {
+    if (qAct.isEnemy || !qAct.actor || qAct.actor.hp <= 0) continue;
+    if (isAllyGuardSkill(qAct.skill)) {
+      const targetAllyId = qAct.allyTargetId || qAct.targetId || qAct.owner?.id || null;
+      if (targetAllyId && targetAllyId !== qAct.actor.id) {
+        activeGuards.push({
+          guardUnit: qAct.actor,
+          targetId: targetAllyId,
+          skill: qAct.skill,
+          guardProfile: qAct.skill.guardProfile
+        });
+      }
+    }
+  }
+  rt.activeGuards = activeGuards;
 
   rt.activeActingUnitId = null;
   rt.activeActingRowIdx = -1;
@@ -796,6 +822,7 @@ export async function executeTurn() {
       e.shield = e.maxShield;
     }
   });
+  rt.activeGuards = [];
   rt.partyState.forEach(p => {
     p.isGuarding = false;
     if (p.pet) p.pet.isGuarding = false;
@@ -1337,7 +1364,7 @@ export async function runPlayerOrPetAction(act) {
   }
 
   // 補血魔法演出（任務 3.13B：出列至舞台中央詠唱，全隊升起像素光柱後歸位）
-  if (skill.type === 'heal') {
+  if (isHealSkill(skill)) {
     const origHealPos = actor.basePos.clone();
     try {
       await moveUnitToStagePos(actor, getCenterStageCastPos(null), 200);
@@ -1366,7 +1393,21 @@ export async function runPlayerOrPetAction(act) {
     return;
   }
 
-  if (skill.isGuard || skill.type === 'guard') {
+  if (isAllyGuardSkill(skill)) {
+    const allyId = act.allyTargetId || act.targetId || act.owner?.id;
+    const protectedAlly = typeof hooks.findPartyUnitById === 'function' ? hooks.findPartyUnitById(allyId) : act.owner;
+    const allyName = protectedAlly?.name || '隊友';
+    if (typeof soundFX !== 'undefined' && soundFX.play) soundFX.play('boost');
+    if (actor.mesh) {
+      rt.vfxEngine.spawn('heal', actor.mesh.position, { lightColor: '#80deea', scale: 1.9, silent: true, yOffset: 0.85 });
+      hooks.spawnDamagePopup(actor.mesh.position, '🛡️ 護衛', 'crystal-up');
+    }
+    hooks.showBanner(`🛡️ ${actor.name} 展開【${skill.name}】，本回合守衛【${allyName}】！`);
+    await sleep(380);
+    return;
+  }
+
+  if (skill.isGuard) {
     actor.isGuarding = true;
     let bpMsg = '';
     if (!act.isPet) {
@@ -1385,7 +1426,7 @@ export async function runPlayerOrPetAction(act) {
     return;
   }
 
-  if (skill.type === 'buff') {
+  if (isSelfDefendSkill(skill)) {
     hooks.showBanner(`🛡️ ${actor.name} 施展【${skill.name}】強化防禦架勢！`);
     rt.vfxEngine.spawn('heal', actor.mesh.position, { lightColor: '#80deea', scale: 1.9, yOffset: 0.85 });
     await sleep(450);
@@ -1410,7 +1451,7 @@ export async function runPlayerOrPetAction(act) {
     if (actor.animator) actor.animator.playState('attack');
     await sleep(130);
 
-  const totalHits = (skill.hits || 1) + ((skill.id === 's_atk' || skill.isBasicAttack) ? boost : 0);
+  const totalHits = (skill.hits || 1) + ((skill.id === 's_atk' || skill.id === 'basic_attack' || skill.isBasicAttack) ? boost : 0);
   const vfxKey = skill.vfx || 'slash_combo';
 
   for (let h = 0; h < totalHits; h++) {
@@ -1502,8 +1543,9 @@ export async function runPlayerOrPetAction(act) {
 // 任務 1.2 第 3 步：依據 GAME_DATA.bestiary (或編組覆寫) 的純資料機率表擲骰敵方異常狀態
 export function rollEnemyAilment(enemy) {
   const srcId = enemy.spriteId || enemy.templateKey || enemy.id;
+  const actionDef = getEnemyActionDef(enemy, { charging: false });
   const bestiaryEntry = BESTIARY_CATALOG.find(m => m.id === srcId);
-  const cfg = enemy.ailmentConfig || bestiaryEntry?.ailmentConfig;
+  const cfg = enemy.ailmentConfig || actionDef?.ailmentConfig || bestiaryEntry?.ailmentConfig;
   if (!cfg || !cfg.chance || !Array.isArray(cfg.pool) || cfg.pool.length === 0) return null;
   if (Math.random() >= cfg.chance) return null;
 
@@ -1546,9 +1588,8 @@ export async function runEnemyAction(enemy) {
 
     rt.partyState.forEach(p => {
       if (p.inParty === false || p.hp <= 0) return;
-      const hasBuffDef = p.plannedActions?.some(a => a.skill.type === 'buff');
+      const hasBuffDef = p.plannedActions?.some(a => isSelfDefendSkill(a.skill) && !a.skill?.isGuard);
       const isGuarding = Boolean(p.isGuarding);
-      const isDefending = isGuarding || hasBuffDef;
       const mult = hasBuffDef ? rCombat.bossUltDefendMult : (isGuarding ? (2 / 3) : 1.0);
       const defCrystalMult = calcCrystalMultiplier(resolveUnitCrystalElements(enemy), resolveUnitCrystalElements(p, (p.id === 'p1' && !p.isAI) ? gameState.equipment : null));
       const dmg = Math.max(1, Math.round((rCombat.bossUltBaseDmgMin + Math.random() * rCombat.bossUltBaseDmgRand) * mult * defCrystalMult));
@@ -1556,7 +1597,7 @@ export async function runEnemyAction(enemy) {
       hooks.spawnDamagePopup(p.mesh.position, `-${dmg}${isGuarding ? ' (🛡️防禦2/3)' : (hasBuffDef ? ' (減傷)' : '')}`, 'break-txt');
 
       if (p.hasPet && p.pet.hp > 0) {
-        const petGuarding = Boolean(p.pet.isGuarding || p.pet.plannedAction?.skill?.type === 'guard');
+        const petGuarding = Boolean(p.pet.isGuarding);
         const petCrystalMult = calcCrystalMultiplier(resolveUnitCrystalElements(enemy), resolveUnitCrystalElements(p.pet));
         const petDmg = Math.max(1, Math.round(
           (rCombat.bossUltPetBaseDmgMin + Math.random() * rCombat.bossUltPetBaseDmgRand) *
@@ -1577,40 +1618,61 @@ export async function runEnemyAction(enemy) {
   if (aliveParty.length === 0) return;
   const victimPlayer = aliveParty[Math.floor(Math.random() * aliveParty.length)];
 
-  // 前排寵物卡位擋刀判定
-  let actualVictim = victimPlayer;
-  let guarded = false;
-  if (victimPlayer.hasPet && victimPlayer.pet.hp > 0 && Math.random() < rCombat.petGuardChance) {
-    actualVictim = victimPlayer.pet;
-    guarded = true;
-  }
+  // 技能系統第 2 輪：讀取 GAME_DATA.enemyActions[species].basic 並以正式護衛機制取代隨機 petGuardChance
+  const enemyActionDef = getEnemyActionDef(enemy, { charging: false }) || {
+    name: '猛襲',
+    majorClass: 'physical',
+    range: 'melee',
+    targetScope: 'single'
+  };
+  const activeGuard = findActiveGuardForTarget(rt.activeGuards || [], victimPlayer, enemyActionDef);
+  const guarded = Boolean(activeGuard);
+  const actualVictim = guarded ? activeGuard.guardUnit : victimPlayer;
 
-  hooks.showBanner(`👾 ${enemy.name} 發動荒漠猛襲！${guarded ? `（🐾 ${actualVictim.name} 在前排擋下攻擊！）` : ''}`);
+  hooks.showBanner(`👾 ${enemy.name} 發動【${enemyActionDef.name}】！${guarded ? `（🛡️ ${actualVictim.name} 挺身護衛，替 ${victimPlayer.name} 擋下攻擊！）` : ''}`);
   const origPos = enemy.basePos.clone();
   enemy.mesh.position.x += 1.35;
   if (enemy.animator) enemy.animator.playState('attack');
   await sleep(220);
-  const defCrystal = guarded ? resolveUnitCrystalElements(actualVictim) : resolveUnitCrystalElements(actualVictim, (actualVictim.id === 'p1' && !actualVictim.isAI) ? gameState.equipment : null);
+
+  const defCrystal = guarded
+    ? resolveUnitCrystalElements(actualVictim)
+    : resolveUnitCrystalElements(actualVictim, (actualVictim.id === 'p1' && !actualVictim.isAI) ? gameState.equipment : null);
   const enemyCrystalMult = calcCrystalMultiplier(enemy.crystal, defCrystal);
   const victimSt = ensureStatuses(actualVictim);
   const petrifyDefMult = victimSt.petrify > 0 ? rCombat.petrifyPhysDefMult : 1.0;
   const rawEnemyDmg = Math.max(1, Math.round((rCombat.enemyBaseDmgMin + Math.random() * rCombat.enemyBaseDmgRand) * (enemy.encounterAtkMult ?? 1.0) * enemyCrystalMult * petrifyDefMult));
-  const dmg = applyGuardDamageReduction(rawEnemyDmg, actualVictim);
-  actualVictim.hp = Math.max(0, Math.round(actualVictim.hp - dmg));
-  const guardTag = actualVictim.isGuarding ? ' (🛡️防禦2/3)' : '';
-  hooks.spawnDamagePopup(actualVictim.mesh.position, `-${dmg}${guardTag}${petrifyDefMult < 1 ? ' (石化減傷)' : ''}`, '');
 
-  // 任務 1.2 第 3 步：改讀 GAME_DATA.bestiary 內的 ailmentConfig 純資料設定
-  if (actualVictim.hp > 0) {
-    const inflict = rollEnemyAilment(enemy);
-    if (inflict && STATUS_META[inflict.key]) {
-      victimSt[inflict.key] = inflict.turns;
-      const meta = STATUS_META[inflict.key];
-      rt.vfxEngine.spawn(meta.vfx, actualVictim.mesh.position, { scale: 2.1, yOffset: 0.95 });
-      hooks.spawnDamagePopup(actualVictim.mesh.position, `⚠️ ${meta.label}!`, `${inflict.key}-txt`);
-      hooks.showBanner(`⚠️ ${actualVictim.name} 陷入了【${meta.label}（${inflict.turns} 回合）】異常狀態！`);
-      await sleep(340);
+  const inflict = rollEnemyAilment(enemy);
+  const seqRes = resolveGuardedHitSequence({
+    originalTarget: victimPlayer,
+    activeGuards: rt.activeGuards || [],
+    enemyActionDef,
+    hitDamages: [rawEnemyDmg],
+    ailment: inflict
+  });
+  const firstHit = seqRes.hits[0];
+  const dmg = firstHit ? firstHit.damage : applyGuardDamageReduction(rawEnemyDmg, actualVictim);
+  const hitUnit = firstHit ? firstHit.recipient : actualVictim;
+  const guardTag = (firstHit && firstHit.intercepted)
+    ? ' (🛡️護衛2/3)'
+    : (hitUnit.isGuarding ? ' (🛡️防禦2/3)' : '');
+  if (hitUnit.mesh) {
+    hooks.spawnDamagePopup(hitUnit.mesh.position, `-${dmg}${guardTag}${petrifyDefMult < 1 ? ' (石化減傷)' : ''}`, '');
+  }
+
+  // 異常狀態隨受擊目標轉移：被護衛攔截時原目標不吃異常，由護衛者承擔
+  if (seqRes.ailmentRecipient && inflict && STATUS_META[inflict.key]) {
+    const ailTarget = seqRes.ailmentRecipient;
+    const ailSt = ensureStatuses(ailTarget);
+    ailSt[inflict.key] = inflict.turns;
+    const meta = STATUS_META[inflict.key];
+    if (ailTarget.mesh) {
+      rt.vfxEngine.spawn(meta.vfx, ailTarget.mesh.position, { scale: 2.1, yOffset: 0.95 });
+      hooks.spawnDamagePopup(ailTarget.mesh.position, `⚠️ ${meta.label}!`, `${inflict.key}-txt`);
     }
+    hooks.showBanner(`⚠️ ${ailTarget.name} 陷入了【${meta.label}（${inflict.turns} 回合）】異常狀態！`);
+    await sleep(340);
   }
 
   await sleep(290);

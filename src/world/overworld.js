@@ -1716,7 +1716,6 @@ export async function triggerEncounter(owEnemy) {
   hooks.closeFieldBagModal(true);
   hooks.closeVictoryModal(true);
   soundFX.play('encounter');
-  hooks.showBanner(`⚔️ 遭遇【${owEnemy.name}】！正在切入 HD-2D 戰鬥舞台！`);
 
   const reducedMotion = Boolean(gameState.settings && gameState.settings.reducedMotion);
   if (!reducedMotion && owEnemy && owEnemy.pos) {

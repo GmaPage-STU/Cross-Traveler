@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { BESTIARY_CATALOG, GAME_DATA, ITEM_CATALOG, STATUS_META } from '../data/gameData.js';
-import { GAME_RULES, PIXEL_ICONS, calcCaptureRate, ensureStatuses, formatCrystalLabel, formatHpDisplay, formatMpDisplay, formatStatDisplay, getHpBarStateClass, getPixelIcon, hasAnyStatus, soundFX } from '../data/rules.js';
+import { GAME_RULES, PIXEL_ICONS, buildSyntheticSkillMeta, calcCaptureRate, ensureStatuses, formatCrystalLabel, formatHpDisplay, formatMpDisplay, formatStatDisplay, getActionPriority, getHpBarStateClass, getPixelIcon, getSkillIconKey, getUnitBasicAttack, hasAnyStatus, isAllyGuardSkill, isBuffSkill, isHealSkill, isNonAttackSkill, isProtectionSkill, isSelfDefendSkill, soundFX } from '../data/rules.js';
 import { hooks } from '../core/hooks.js';
 import { customSpriteRegistry, gameState, rt, syncActivePetToBag } from '../core/state.js';
 import { CommandDispatcher } from '../core/dispatcher.js';
@@ -79,11 +79,12 @@ export function renderPartyPanel() {
   const collapseBtnHTML = isBattleMode
     ? `<button type="button" class="battle-party-collapse-btn" id="btn-battle-party-collapse" data-action="toggleBattlePartyCollapse" title="摺疊或展開隊伍詳情">${isBattleCollapsed ? '展開' : '摺疊'}</button>`
     : '';
+  const walletDetailsHTML = isBattleMode ? '' : `
+      <span class="wallet-detail-items">🃏 ${gameState.sealCards}</span>
+      <span class="wallet-detail-items" title="生命藥水 / 旅人麵包 / 萬能淨化草">🧪${gameState.inventory.potion} 🥖${gameState.inventory.bread} 🌿${gameState.inventory.herb}</span>`;
   const walletBarHTML = `
     <div class="party-wallet-bar">
-      <span>💰 $${gameState.gold}</span>
-      <span class="wallet-detail-items">🃏 ${gameState.sealCards}</span>
-      <span class="wallet-detail-items" title="生命藥水 / 旅人麵包 / 萬能淨化草">🧪${gameState.inventory.potion} 🥖${gameState.inventory.bread} 🌿${gameState.inventory.herb}</span>
+      <span>💰 $${gameState.gold}</span>${walletDetailsHTML}
       ${collapseBtnHTML}
     </div>
   `;
@@ -184,15 +185,24 @@ export function renderPartyPanel() {
       : `<span class="ai-lock-tag">🔒 AI 固定</span>`;
 
     const isMobileExpanded = isBattleMode && gameState.ui && gameState.ui.mobilePartyExpandedIdx === idx;
+    const playerSlots = (!p.isAI && isBattleMode && !rt.isExecuting)
+      ? (rt.selectableQueue || []).filter(q => q && q.rowIdx === idx)
+      : [];
+    const isPlayerAllConfirmed = Boolean(
+      !p.isAI && isBattleMode && !rt.isExecuting &&
+      playerSlots.length > 0 &&
+      playerSlots.every(q => q.actionRef && q.actionRef.userConfirmed === true)
+    );
+    const okBadgeHTML = isPlayerAllConfirmed ? '<span class="player-ok-badge" title="全部指令已確認">OK!</span>' : '';
     const petHpBarMobileHTML = (p.hasPet && p.pet)
       ? `<div class="mobile-pet-hp-bar" title="寵物 ${p.pet.name} HP ${formatHpDisplay(p.pet.hp)}/${formatStatDisplay(p.pet.maxHp)}"><span class="mobile-pet-mini-label">${p.pet.name} ${formatHpDisplay(p.pet.hp)}/${formatStatDisplay(p.pet.maxHp)}</span><div class="mobile-pet-hp-track"><div class="mobile-pet-hp-fill ${getHpBarStateClass(p.pet.hp, p.pet.maxHp)}" style="width:${Math.max(0, Math.min(100, (p.pet.hp / Math.max(1, p.pet.maxHp)) * 100))}%"></div></div></div>`
       : '';
     return `
-      <div class="party-row ${isRowActive ? 'selecting' : ''} ${isRowActing ? 'acting' : ''} ${isMobileExpanded ? 'mobile-expanded' : ''}" data-action="selectRowUnit" data-arg="${idx}" data-arg-type="number">
+      <div class="party-row ${isRowActive ? 'selecting' : ''} ${isRowActing ? 'acting' : ''} ${isPlayerAllConfirmed ? 'is-confirmed' : ''} ${isMobileExpanded ? 'mobile-expanded' : ''}" data-action="selectRowUnit" data-arg="${idx}" data-arg-type="number">
         <div class="unit-card">
           <div class="unit-header">
             <span class="unit-name">${p.name}</span>
-            <span class="lv-badge">Lv.${p.lv || 1}</span>
+            <span class="unit-header-right">${okBadgeHTML}<span class="lv-badge">Lv.${p.lv || 1}</span></span>
           </div>
           <div class="party-meta-row" style="display:flex;justify-content:space-between;align-items:center;margin-bottom:2px;gap:3px;">
             <span class="ai-badge ${p.aiStyle}">${p.aiTag}</span>
@@ -277,9 +287,24 @@ export function selectRowUnit(rowIdx) {
     renderPartyPanel();
     return;
   }
-  const foundIdx = rt.selectableQueue.findIndex(item => item.rowIdx === rowIdx);
-  if (foundIdx !== -1) {
-    rt.currentSelectIdx = foundIdx;
+  const matchingIdxs = rt.selectableQueue
+    .map((item, qIdx) => (item.rowIdx === rowIdx ? qIdx : -1))
+    .filter(qIdx => qIdx !== -1);
+  if (matchingIdxs.length > 0) {
+    const allRowConfirmed = matchingIdxs.every(qIdx => rt.selectableQueue[qIdx]?.actionRef?.userConfirmed === true);
+    const curPos = matchingIdxs.indexOf(rt.currentSelectIdx);
+    const nextIdx = allRowConfirmed
+      ? matchingIdxs[0]
+      : ((curPos !== -1 && matchingIdxs.length > 1)
+        ? matchingIdxs[(curPos + 1) % matchingIdxs.length]
+        : matchingIdxs[0]);
+    rt.currentSelectIdx = nextIdx;
+    rt.attackTargetMode = 'enemy';
+    const selItem = rt.selectableQueue[rt.currentSelectIdx];
+    if (selItem?.actionRef && selItem.actionRef.userConfirmed === true) {
+      selItem.actionRef.userConfirmed = false;
+    }
+    if (typeof closeCommandPopovers === 'function') closeCommandPopovers();
     renderPartyPanel();
     renderCommandDrawer();
   }
@@ -294,6 +319,18 @@ export function setAttackTargetMode(mode) {
     rt.attackAllyTargetId = getSmartAttackAllyTargetId();
   }
   if (typeof soundFX !== 'undefined' && soundFX.play) soundFX.play('ui');
+  const stage = (gameState.ui && Number(gameState.ui.cmdPopoverStage)) || 0;
+  const pending = gameState.ui ? gameState.ui.cmdPendingAction : null;
+  if (stage === 2 && pending && (pending.kind === 'attack_enemy' || pending.kind === 'attack_ally')) {
+    const nextKind = mode === 'ally' ? 'attack_ally' : 'attack_enemy';
+    gameState.ui.cmdPendingAction = { kind: nextKind };
+    rt.previewTargetId = mode === 'ally' ? rt.attackAllyTargetId : rt.currentTargetId;
+    renderCommandStage2Targets();
+    syncCommandPopoverUI();
+    syncBattleTargetMarker(0);
+    if (rt.previewTargetId) syncBattleDescBar('target', rt.previewTargetId);
+    return true;
+  }
   renderCommandDrawer();
   return true;
 }
@@ -319,7 +356,7 @@ export function chooseBasicAttackAction() {
   const pOwner = rt.partyState[item.rowIdx];
   const isPetTurn = Boolean(item.actionRef.isPet);
   const boostLv = isPetTurn ? 0 : (pOwner?.boostLevel || 0);
-  const baseSk = item.unit.skills.find(s => s.id === 's_atk') || item.unit.skills[0];
+  const baseSk = getUnitBasicAttack(item.unit);
   if (!baseSk) return false;
 
   if (typeof soundFX !== 'undefined' && soundFX.play) soundFX.play('ui');
@@ -331,17 +368,13 @@ export function chooseBasicAttackAction() {
     }
     const targetObj = findPartyUnitById(rt.attackAllyTargetId);
     submitPlayerCommand(pOwner?.id || 'p1', item.actionRef, {
-      skill: {
-        id: 's_ally_tap',
+      skill: buildSyntheticSkillMeta('ally_tap', {
         name: `輕擊友軍(${targetObj?.name?.slice(0, 3) || '隊友'})`,
-        mp: 0,
-        type: baseSk.type || 'sword',
-        hits: 1,
-        mult: 0.25,
-        isAllyAttack: true,
-        desc: '輕擊友軍，可解除混亂狀態'
-      },
-      targetId: rt.attackAllyTargetId
+        type: baseSk.type && baseSk.type !== 'none' ? baseSk.type : 'sword',
+        weaknessType: baseSk.type && baseSk.type !== 'none' ? baseSk.type : 'sword'
+      }),
+      targetId: rt.attackAllyTargetId,
+      allyTargetId: rt.attackAllyTargetId
     });
   } else {
     submitPlayerCommand(pOwner?.id || 'p1', item.actionRef, {
@@ -354,8 +387,10 @@ export function chooseBasicAttackAction() {
   }
 
   rt.currentSelectIdx = (rt.currentSelectIdx + 1) % rt.selectableQueue.length;
+  rt.attackTargetMode = 'enemy';
   renderPartyPanel();
   renderCommandDrawer();
+  renderTurnOrderTrack();
   return true;
 }
 // 任務 2.6.3: 通用「🛡️ 防禦姿態」指令與 2/3 減傷計算
@@ -367,23 +402,20 @@ export function chooseGuardAction() {
   if (typeof soundFX !== 'undefined' && soundFX.play) soundFX.play('ui');
 
   submitPlayerCommand(pOwner?.id || 'p1', item.actionRef, {
-    skill: {
-      id: 's_guard',
-      name: '防禦姿態',
-      mp: 0,
-      type: 'guard',
-      isGuard: true,
+    skill: buildSyntheticSkillMeta('guard', {
       desc: isPetTurn
         ? '本回合承受傷害減為 2/3'
         : '本回合承受傷害減為 2/3，並額外回復 +1 BP'
-    },
-    targetId: rt.currentTargetId
+    }),
+    targetId: item.unit?.id || pOwner?.id || 'p1'
   });
 
   rt.currentSelectIdx = (rt.currentSelectIdx + 1) % rt.selectableQueue.length;
+  rt.attackTargetMode = 'enemy';
   if (typeof closeCommandPopovers === 'function') closeCommandPopovers();
   renderPartyPanel();
   renderCommandDrawer();
+  renderTurnOrderTrack();
   return true;
 }
 
@@ -391,7 +423,7 @@ export function chooseGuardAction() {
 export function getActiveSkillEntries(unit) {
   const skills = Array.isArray(unit?.skills) ? unit.skills : [];
   const indexed = skills.map((skill, idx) => ({ skill, idx }));
-  const filtered = indexed.filter(({ skill }) => skill.id !== 's_atk' && skill.type !== 'guard' && !skill.isGuard);
+  const filtered = indexed.filter(({ skill }) => skill.id !== 's_atk' && !skill.isGuard);
   return filtered.length > 0 ? filtered : indexed;
 }
 export function getCommandTab() {
@@ -401,7 +433,7 @@ export function getCommandTab() {
 export const CMD_STAGE1_TITLES = {
   attack: '選擇攻擊方式',
   skill: '選擇技能',
-  item: '選擇道具與封印卡',
+  item: '選擇道具',
   guard: '防禦姿態'
 };
 
@@ -459,6 +491,10 @@ export function closeCommandPopovers() {
 }
 
 export function backToCommandStage1() {
+  const pendingKind = gameState.ui?.cmdPendingAction?.kind;
+  if (pendingKind === 'attack_enemy' || pendingKind === 'attack_ally') {
+    return closeCommandPopovers();
+  }
   rt.previewTargetId = null;
   _restoreBattleUnitOpacitiesNow();
   if (gameState.ui) {
@@ -481,8 +517,25 @@ export function openCommandTargetPicker(pendingAction) {
     gameState.ui.cmdPendingAction = pendingAction;
     gameState.ui.cmdPopoverStage = 2;
   }
-  if (pendingAction.kind === 'item' || pendingAction.kind === 'attack_ally') {
-    rt.previewTargetId = gameState.itemTargetId || rt.partyState[0]?.id || 'p1';
+  const pOwner = rt.partyState[item.rowIdx];
+  if (pendingAction.kind === 'attack_ally') {
+    rt.attackAllyTargetId = getSmartAttackAllyTargetId();
+    rt.previewTargetId = rt.attackAllyTargetId;
+  } else if (pendingAction.kind === 'item') {
+    rt.previewTargetId = getSmartItemTargetId(pendingAction.itemId) || gameState.itemTargetId || rt.partyState[0]?.id || 'p1';
+  } else if (pendingAction.kind === 'skill') {
+    const sk = item.unit?.skills?.[pendingAction.skillIdx];
+    if (isAllyGuardSkill(sk)) {
+      const aliveGuardAllies = getPartyTargetOptions().filter(o => o.unit && o.unit.hp > 0 && o.id !== item.unit.id);
+      const ownerOpt = aliveGuardAllies.find(o => o.id === pOwner?.id);
+      rt.previewTargetId = ownerOpt?.id || aliveGuardAllies[0]?.id || pOwner?.id || 'p1';
+    } else if (isSelfDefendSkill(sk)) {
+      rt.previewTargetId = item.unit?.id || pOwner?.id || 'p1';
+    } else if (isHealSkill(sk) || isBuffSkill(sk)) {
+      rt.previewTargetId = pOwner?.id || 'p1';
+    } else {
+      rt.previewTargetId = rt.currentTargetId;
+    }
   } else {
     rt.previewTargetId = rt.currentTargetId;
   }
@@ -511,8 +564,8 @@ export function renderCommandStage2Targets() {
     if (!sk) return;
     if (titleEl) titleEl.textContent = `目標：${sk.name}`;
 
-    if (sk.aoe || sk.target === 'all_enemies') {
-      const isAllyAoe = (sk.type === 'heal' || sk.type === 'buff');
+    if (sk.aoe || sk.target === 'all_enemies' || sk.targetScope === 'all') {
+      const isAllyAoe = (sk.targetSide === 'ally' || isHealSkill(sk) || isBuffSkill(sk));
       const label = isAllyAoe ? '全體我方' : `全體敵方（${aliveEnemies.length} 名）`;
       const targetId = isAllyAoe ? (pOwner?.id || 'p1') : (aliveEnemies[0]?.id || rt.currentTargetId);
       bodyEl.innerHTML = `
@@ -524,9 +577,37 @@ export function renderCommandStage2Targets() {
       return;
     }
 
-    if (sk.type === 'heal' || sk.type === 'buff') {
-      bodyEl.innerHTML = partyOpts.map(o => `
-          <button type="button" class="cmd-target-btn" data-desc-kind="target" data-desc-arg="${o.id}" data-action="confirmCommandTarget" data-arg="${o.id}">
+    if (isAllyGuardSkill(sk)) {
+      const guardAllies = partyOpts.filter(o => o.unit && o.unit.hp > 0 && o.id !== item.unit.id);
+      const defaultGuardId = (pOwner && pOwner.hp > 0 && pOwner.id !== item.unit.id)
+        ? pOwner.id
+        : (guardAllies[0]?.id || null);
+      const activeGuardId = guardAllies.some(o => o.id === rt.previewTargetId) ? rt.previewTargetId : defaultGuardId;
+      bodyEl.innerHTML = guardAllies.map(o => {
+        const isOwner = o.id === pOwner?.id;
+        return `
+          <button type="button" class="cmd-target-btn ${o.id === activeGuardId ? 'active' : ''}" data-desc-kind="target" data-desc-arg="${o.id}" data-action="confirmCommandTarget" data-arg="${o.id}">
+            <div class="cmd-target-row-top"><span>${o.label}</span><span style="color:#80deea;">${isOwner ? '主人 · 護衛' : '護衛'}</span></div>
+          </button>
+        `;
+      }).join('');
+      return;
+    }
+
+    if (isSelfDefendSkill(sk)) {
+      const selfId = item.unit?.id || pOwner?.id || 'p1';
+      bodyEl.innerHTML = `
+        <button type="button" class="cmd-target-btn active" data-desc-kind="target" data-desc-arg="${selfId}" data-action="confirmCommandTarget" data-arg="${selfId}">
+          <div class="cmd-target-row-top"><span>${item.unit?.name || '自身'}</span><span style="color:#80deea;">確認施放</span></div>
+        </button>
+      `;
+      return;
+    }
+
+    if (isHealSkill(sk) || isBuffSkill(sk)) {
+      const aliveAllies = partyOpts.filter(o => o.unit && o.unit.hp > 0);
+      bodyEl.innerHTML = aliveAllies.map((o, idx) => `
+          <button type="button" class="cmd-target-btn ${idx === 0 ? 'active' : ''}" data-desc-kind="target" data-desc-arg="${o.id}" data-action="confirmCommandTarget" data-arg="${o.id}">
             <div class="cmd-target-row-top"><span>${o.label}</span><span style="color:#80deea;">確認</span></div>
           </button>
         `).join('');
@@ -545,32 +626,43 @@ export function renderCommandStage2Targets() {
     return;
   }
 
-  if (pending.kind === 'attack_enemy') {
-    const baseSk = item.unit.skills.find(s => s.id === 's_atk') || item.unit.skills[0];
-    if (titleEl) titleEl.textContent = '選擇攻擊敵方目標';
-    bodyEl.innerHTML = aliveEnemies.map(e => {
-      const prev = baseSk ? getSkillPreviewMeta(baseSk, e, boostLv) : { isWeak: false, canBreak: false, totalHits: 1 + boostLv };
-      const badges = `${prev.isWeak ? '<span class="skill-weak-pill">弱點</span>' : ''}${prev.canBreak ? '<span class="skill-break-pill">可破盾</span>' : ''}`;
-      return `
-        <button type="button" class="cmd-target-btn ${e.id === rt.currentTargetId ? 'active' : ''}" data-desc-kind="target" data-desc-arg="${e.id}" data-action="confirmCommandTarget" data-arg="${e.id}">
-          <div class="cmd-target-row-top"><span>${e.name}${badges}</span><span style="color:#ffd54f;">盾 ${e.shield} · ${1 + boostLv}段</span></div>
-        </button>
-      `;
-    }).join('');
-    return;
-  }
-
-  if (pending.kind === 'attack_ally') {
-    if (titleEl) titleEl.textContent = '選擇輕擊友方（醒腦）';
-    const aliveAllies = partyOpts.filter(o => o.unit && o.unit.hp > 0);
-    bodyEl.innerHTML = aliveAllies.map(o => {
-      const isConf = ensureStatuses(o.unit).confuse > 0;
-      return `
-        <button type="button" class="cmd-target-btn ${isConf ? 'active' : ''}" data-desc-kind="target" data-desc-arg="${o.id}" data-action="confirmCommandTarget" data-arg="${o.id}">
-          <div class="cmd-target-row-top"><span>${o.label}</span><span style="color:${isConf ? '#ff8a80' : '#cfd8dc'};">${isConf ? '混亂（可打醒）' : '正常'}</span></div>
-        </button>
-      `;
-    }).join('');
+  if (pending.kind === 'attack_enemy' || pending.kind === 'attack_ally') {
+    const isEnemySide = pending.kind === 'attack_enemy';
+    const baseSk = getUnitBasicAttack(item.unit);
+    if (titleEl) titleEl.textContent = isEnemySide ? '攻擊目標（敵方）' : '攻擊目標（我方）';
+    const sideToggleHTML = `
+      <div class="atk-mode-bar atk-stage2-toggle">
+        <button type="button" class="atk-mode-btn ${isEnemySide ? 'active' : ''}" data-action="setAttackTargetMode" data-arg="enemy">🎯 敵方</button>
+        <button type="button" class="atk-mode-btn ${!isEnemySide ? 'active' : ''}" data-action="setAttackTargetMode" data-arg="ally">🤝 我方</button>
+      </div>
+    `;
+    if (isEnemySide) {
+      const activeEnemyId = aliveEnemies.some(e => e.id === rt.previewTargetId)
+        ? rt.previewTargetId
+        : (aliveEnemies.some(e => e.id === rt.currentTargetId) ? rt.currentTargetId : aliveEnemies[0]?.id);
+      bodyEl.innerHTML = sideToggleHTML + aliveEnemies.map(e => {
+        const prev = baseSk ? getSkillPreviewMeta(baseSk, e, boostLv) : { isWeak: false, canBreak: false, totalHits: 1 + boostLv };
+        const badges = `${prev.isWeak ? '<span class="skill-weak-pill">弱點</span>' : ''}${prev.canBreak ? '<span class="skill-break-pill">可破盾</span>' : ''}`;
+        return `
+          <button type="button" class="cmd-target-btn ${e.id === activeEnemyId ? 'active' : ''}" data-desc-kind="target" data-desc-arg="${e.id}" data-action="confirmCommandTarget" data-arg="${e.id}">
+            <div class="cmd-target-row-top"><span>${e.name}${badges}</span><span style="color:#ffd54f;">盾 ${e.shield} · ${prev.totalHits}段</span></div>
+          </button>
+        `;
+      }).join('');
+    } else {
+      const aliveAllies = partyOpts.filter(o => o.unit && o.unit.hp > 0);
+      const defaultAllyId = getSmartAttackAllyTargetId();
+      const activeAllyId = aliveAllies.some(o => o.id === rt.previewTargetId) ? rt.previewTargetId : defaultAllyId;
+      bodyEl.innerHTML = sideToggleHTML + aliveAllies.map(o => {
+        const isConf = ensureStatuses(o.unit).confuse > 0;
+        const cleanName = o.unit.id === pOwner?.pet?.id || o.label.startsWith('🐾 ') ? `🐾 ${o.unit.name}` : o.unit.name;
+        return `
+          <button type="button" class="cmd-target-btn ${o.id === activeAllyId ? 'active' : ''}" data-desc-kind="target" data-desc-arg="${o.id}" data-action="confirmCommandTarget" data-arg="${o.id}">
+            <div class="cmd-target-row-top"><span>${cleanName}</span><span style="color:${isConf ? '#ff8a80' : '#90a4ae'};">${isConf ? '混亂（可打醒）' : ''}</span></div>
+          </button>
+        `;
+      }).join('');
+    }
     return;
   }
 
@@ -596,7 +688,7 @@ export function renderCommandStage2Targets() {
       const disabled = e.isBoss ? 'disabled' : '';
       return `
         <button type="button" class="cmd-target-btn ${!e.isBoss && e.id === rt.currentTargetId ? 'active' : ''}" ${disabled} data-desc-kind="target" data-desc-arg="${e.id}" data-action="confirmCommandTarget" data-arg="${e.id}">
-          <div class="cmd-target-row-top"><span>${e.name}</span><span style="color:${e.isBoss ? '#ff8a80' : '#ffd54f'};">盾 ${e.shield} · ${e.isBoss ? '不可封印' : `${rate}%`}</span></div>
+          <div class="cmd-target-row-top"><span>${e.name}</span><span style="color:${e.isBoss ? '#ff8a80' : '#ffd54f'};">${e.isBoss ? 'BOSS 不可封印' : `盾 ${e.shield} · ${rate}%`}</span></div>
         </button>
       `;
     }).join('');
@@ -608,11 +700,17 @@ export function confirmCommandTarget(targetId) {
   if (!pending) return { ok: false, reason: 'no_pending_action' };
 
   if (pending.kind === 'skill') {
-    if (rt.enemyState.some(e => e.id === targetId && e.hp > 0)) {
-      rt.currentTargetId = targetId;
-      if (typeof syncBattleTargetMarker === 'function') syncBattleTargetMarker(0);
+    const item = rt.selectableQueue[rt.currentSelectIdx];
+    const sk = item?.unit?.skills?.[pending.skillIdx];
+    if (isAllyGuardSkill(sk)) {
+      chooseSkill(pending.skillIdx, targetId);
+    } else {
+      if (rt.enemyState.some(e => e.id === targetId && e.hp > 0)) {
+        rt.currentTargetId = targetId;
+        if (typeof syncBattleTargetMarker === 'function') syncBattleTargetMarker(0);
+      }
+      chooseSkill(pending.skillIdx);
     }
-    chooseSkill(pending.skillIdx);
   } else if (pending.kind === 'attack_enemy') {
     rt.attackTargetMode = 'enemy';
     rt.currentTargetId = targetId;
@@ -639,13 +737,36 @@ export function switchCommandTab(tab) {
   if (!validTabs.includes(tab)) return false;
   const item = rt.selectableQueue[rt.currentSelectIdx];
   if (tab === 'item' && item?.actionRef?.isPet) return false;
+
+  // 防禦：點擊主鈕即直接確認防禦姿態（免二段浮窗）
+  if (tab === 'guard') {
+    rt.currentCommandTab = 'guard';
+    chooseGuardAction();
+    return true;
+  }
+
   if (typeof soundFX !== 'undefined' && soundFX.play) soundFX.play('ui');
   const curStage = (gameState.ui && Number(gameState.ui.cmdPopoverStage)) || 0;
   if (curStage > 0 && rt.currentCommandTab === tab) {
     closeCommandPopovers();
     return true;
   }
+
+  // 若正在修改已確認槽位，暫時撤下 OK! 直到重新確認
+  if (item?.actionRef && item.actionRef.userConfirmed === true) {
+    item.actionRef.userConfirmed = false;
+    renderPartyPanel();
+  }
+
   rt.currentCommandTab = tab;
+  // 攻擊：略過 Stage 1，直接進入 Stage 2 敵方／我方目標選擇（預設敵方）
+  if (tab === 'attack') {
+    rt.attackTargetMode = 'enemy';
+    renderCommandDrawer();
+    openCommandTargetPicker({ kind: 'attack_enemy' });
+    return true;
+  }
+
   if (gameState.ui) {
     gameState.ui.cmdPopoverStage = 1;
     gameState.ui.cmdPendingAction = null;
@@ -676,7 +797,7 @@ export function setBoostLevel(level) {
 // 任務 3.9.3：技能弱點與破盾預覽判斷（直接沿用既有弱點與段數護盾邏輯，不複製傷害公式）
 export function getSkillPreviewMeta(skill, targetEnemy, boostLv = 0) {
   if (!skill) return { totalHits: 1, isWeak: false, canBreak: false };
-  const totalHits = (skill.hits || 1) + ((skill.id === 's_atk' || skill.isBasicAttack) ? boostLv : 0);
+  const totalHits = (skill.hits || 1) + ((skill.id === 's_atk' || skill.id === 'basic_attack' || skill.isBasicAttack) ? boostLv : 0);
   const isWeak = Boolean(targetEnemy && Array.isArray(targetEnemy.weaknesses) && targetEnemy.weaknesses.includes(skill.type));
   const canBreak = Boolean(isWeak && targetEnemy && !targetEnemy.broken && (targetEnemy.shield || 0) > 0 && totalHits >= targetEnemy.shield);
   return { totalHits, isWeak, canBreak };
@@ -732,14 +853,14 @@ export function renderCommandDrawer() {
     const lowMp = (sk.mp || 0) > (item.unit.mp || 0);
     const weakBadge = prev.isWeak ? '<span class="skill-weak-pill">弱點</span>' : '';
     const breakBadge = prev.canBreak ? '<span class="skill-break-pill">可破盾</span>' : '';
-    const hitsBadge = (sk.type !== 'heal' && sk.type !== 'buff') ? `<span class="skill-hits-pill">${prev.totalHits}段</span>` : '';
-    const boostHint = (!isPetTurn && boostLv > 0 && sk.type !== 'buff') ? `<span class="skill-boost-pill">⚡×${boostMultVal}</span>` : '';
+    const hitsBadge = !isNonAttackSkill(sk) ? `<span class="skill-hits-pill">${prev.totalHits}段</span>` : '';
+    const boostHint = (!isPetTurn && boostLv > 0 && !isProtectionSkill(sk) && !isBuffSkill(sk)) ? `<span class="skill-boost-pill">⚡×${boostMultVal}</span>` : '';
     const costColor = lowMp ? 'style="color:#ff8a80;"' : '';
     const costLabel = sk.mp > 0 ? `${formatStatDisplay(sk.mp)} MP${lowMp ? '(不足)' : ''}` : '0 MP';
     return `
       <button class="skill-btn ${isSelected ? 'active' : ''}" data-desc-kind="skill" data-desc-arg="${sIdx}" data-action="openCommandTargetPickerSkill" data-arg="${sIdx}" data-arg-type="number">
         <div class="skill-btn-top">
-          <span class="skill-title-flex">${getPixelIcon(sk.type)} ${sk.name}${hitsBadge}${weakBadge}${breakBadge}${boostHint}</span>
+          <span class="skill-title-flex">${getPixelIcon(getSkillIconKey(sk))} ${sk.name}${hitsBadge}${weakBadge}${breakBadge}${boostHint}</span>
           <span class="skill-cost" ${costColor}>${costLabel}</span>
         </div>
       </button>
@@ -811,7 +932,7 @@ export function renderCommandDrawer() {
   if (guardPane) {
     guardPane.style.display = (rt.currentCommandTab === 'guard') ? 'flex' : 'none';
     if (rt.currentCommandTab === 'guard') {
-      const isGuardSel = Boolean(item.actionRef.skill?.isGuard || item.actionRef.skill?.type === 'guard');
+      const isGuardSel = Boolean(item.actionRef.skill?.isGuard);
       const guardRewardTag = isPetTurn ? '承受傷害 2/3 · 0 MP' : '承受傷害 2/3 · 額外 +1 BP';
       const guardDesc = isPetTurn
         ? '立刻擺出防禦架勢，本回合敵方攻擊傷害降為原本的 2/3。'
@@ -827,57 +948,47 @@ export function renderCommandDrawer() {
     }
   }
 
-  // Sprint 4 (Step 1): 玩家本體操作且切至「🎒 道具」分頁時顯示消耗品與封印卡
+  // 技能系統第 3 輪：單一扁平道具清單（消耗品＋封印卡並列，無分類標題、無對象下拉選單）
   const itemRow = document.getElementById('item-action-row');
   const sealRow = document.getElementById('seal-action-row');
+  if (sealRow) sealRow.style.display = 'none';
   if (!isPetTurn && rt.currentCommandTab === 'item') {
     itemRow.style.display = 'flex';
-    const allyOptions = getPartyTargetOptions();
-    if (!allyOptions.some(o => o.id === gameState.itemTargetId)) {
-      gameState.itemTargetId = getSmartItemTargetId('potion');
-    }
     const activeItemId = item.actionRef.skill.isItem ? item.actionRef.skill.itemId : null;
-    itemRow.innerHTML = `
-      <div class="item-sec-label">🧪 戰鬥補給品</div>
-      <div class="item-target-bar">
-        <span>對象：</span>
-        <select class="ally-target-select" data-change="onItemTargetChange">
-          ${allyOptions.map(o => `<option value="${o.id}" ${o.id === gameState.itemTargetId ? 'selected' : ''}>${o.label}</option>`).join('')}
-        </select>
-      </div>
-      <div class="item-btn-grid">
-        ${Object.values(ITEM_CATALOG).map(it => {
-          const qty = gameState.inventory[it.id] || 0;
-          return `
-            <button class="item-btn ${activeItemId === it.id ? 'active' : ''}" data-desc-kind="item" data-desc-arg="${it.id}" data-action="openCommandTargetPickerItem" data-arg="${it.id}" ${qty <= 0 ? 'disabled' : ''} title="${it.desc}">
-              <span class="skill-title-flex">${getPixelIcon(it.icon)} ${it.name}</span>
-              <span class="item-btn-qty">持有 ${qty}</span>
-            </button>
-          `;
-        }).join('')}
-      </div>
-    `;
-
-    // Sprint 1B: 玩家專屬封印卡快捷按鈕
-    sealRow.style.display = 'flex';
     const hasCatchable = rt.enemyState.some(e => e.hp > 0 && !e.isBoss);
     const isSealSelected = Boolean(item.actionRef.skill.isSeal);
-    const sealRateDesc = targetEnemy && !targetEnemy.isBoss
-      ? `對【${targetEnemy.name}】投擲（目前捕獲率 ${calcCaptureRate(targetEnemy)}%）`
-      : (hasCatchable ? 'BOSS 不可封印（點擊將自動鎖定可捕獲小怪）' : '場上已無可封印的小怪');
+    const sealQty = gameState.sealCards || 0;
+    const sealDisabled = sealQty <= 0 || !hasCatchable;
+    const sealMeta = sealQty <= 0
+      ? '持有 0'
+      : (!hasCatchable
+        ? `不可封印 · 持有 ${sealQty}`
+        : `${targetEnemy && !targetEnemy.isBoss ? `${calcCaptureRate(targetEnemy)}% · ` : ''}持有 ${sealQty}`);
 
-    sealRow.innerHTML = `
-      <div class="item-sec-label" style="width:100%;">🃏 魔物封印卡</div>
-      <button class="skill-btn seal-card-btn ${isSealSelected ? 'active' : ''}" data-desc-kind="seal" data-action="openCommandTargetPickerSeal" ${gameState.sealCards <= 0 || !hasCatchable ? 'disabled' : ''}>
+    const flatConsumableBtns = Object.values(ITEM_CATALOG).map(it => {
+      const qty = gameState.inventory[it.id] || 0;
+      return `
+        <button type="button" class="skill-btn flat-item-btn ${activeItemId === it.id ? 'active' : ''}" data-desc-kind="item" data-desc-arg="${it.id}" data-action="openCommandTargetPickerItem" data-arg="${it.id}" ${qty <= 0 ? 'disabled' : ''}>
+          <div class="skill-btn-top">
+            <span class="skill-title-flex">${getPixelIcon(it.icon)} ${it.name}</span>
+            <span class="skill-cost">持有 ${qty}</span>
+          </div>
+        </button>
+      `;
+    }).join('');
+
+    const flatSealBtn = `
+      <button type="button" class="skill-btn flat-item-btn seal-card-btn ${isSealSelected ? 'active' : ''}" data-desc-kind="seal" data-action="openCommandTargetPickerSeal" ${sealDisabled ? 'disabled' : ''}>
         <div class="skill-btn-top">
           <span class="skill-title-flex">${getPixelIcon('seal')} 精靈盟約封印卡</span>
-          <span class="skill-cost" style="color:#ffd54f;">${targetEnemy && !targetEnemy.isBoss ? `${calcCaptureRate(targetEnemy)}% · ` : ''}持有 ${gameState.sealCards}</span>
+          <span class="skill-cost" style="color:${sealDisabled ? '#90a4ae' : '#ffd54f'};">${sealMeta}</span>
         </div>
       </button>
     `;
+
+    itemRow.innerHTML = `<div class="flat-item-list">${flatConsumableBtns}${flatSealBtn}</div>`;
   } else {
     itemRow.style.display = 'none';
-    sealRow.style.display = 'none';
   }
 }
 
@@ -890,18 +1001,34 @@ export function submitPlayerCommand(playerId, actionRef, payload) {
   }
 }
 
-export function chooseSkill(skillIdx) {
+export function chooseSkill(skillIdx, explicitTargetId = null) {
   const item = rt.selectableQueue[rt.currentSelectIdx];
   if (!item) return;
+  const pOwner = rt.partyState[item.rowIdx];
+  const sk = item.unit.skills[skillIdx];
+  if (!sk) return;
   soundFX.play('ui');
-  submitPlayerCommand(rt.partyState[item.rowIdx]?.id || 'p1', item.actionRef, {
-    skill: item.unit.skills[skillIdx],
-    targetId: rt.currentTargetId
-  });
+  if (isAllyGuardSkill(sk)) {
+    const guardAllies = getPartyTargetOptions().filter(o => o.unit && o.unit.hp > 0 && o.id !== item.unit.id);
+    const fallbackAllyId = (pOwner && pOwner.hp > 0 && pOwner.id !== item.unit.id) ? pOwner.id : (guardAllies[0]?.id || pOwner?.id || 'p1');
+    const chosenAllyId = (explicitTargetId && guardAllies.some(o => o.id === explicitTargetId)) ? explicitTargetId : fallbackAllyId;
+    submitPlayerCommand(pOwner?.id || 'p1', item.actionRef, {
+      skill: sk,
+      targetId: chosenAllyId,
+      allyTargetId: chosenAllyId
+    });
+  } else {
+    submitPlayerCommand(pOwner?.id || 'p1', item.actionRef, {
+      skill: sk,
+      targetId: explicitTargetId || rt.currentTargetId
+    });
+  }
 
   rt.currentSelectIdx = (rt.currentSelectIdx + 1) % rt.selectableQueue.length;
+  rt.attackTargetMode = 'enemy';
   renderPartyPanel();
   renderCommandDrawer();
+  renderTurnOrderTrack();
 }
 
 export function chooseSealCardAction() {
@@ -928,20 +1055,15 @@ export function chooseSealCardAction() {
 
   soundFX.play('ui');
   submitPlayerCommand(rt.partyState[item.rowIdx]?.id || 'p1', item.actionRef, {
-    skill: {
-      id: 's_seal_card',
-      name: '投擲封印卡',
-      mp: 0,
-      type: 'seal',
-      isSeal: true,
-      desc: '對殘血或破防魔物投擲封印卡'
-    },
+    skill: buildSyntheticSkillMeta('seal'),
     targetId: targetEnemy.id
   });
 
   rt.currentSelectIdx = (rt.currentSelectIdx + 1) % rt.selectableQueue.length;
+  rt.attackTargetMode = 'enemy';
   renderPartyPanel();
   renderCommandDrawer();
+  renderTurnOrderTrack();
 }
 
 // Sprint 4 (Step 1): 隊友道具目標清單與智慧預選
@@ -1022,22 +1144,22 @@ export function chooseBattleItemAction(itemId, explicitTarget = false) {
   soundFX.play('ui');
   const chosenAlly = findPartyUnitById(gameState.itemTargetId);
   submitPlayerCommand(rt.partyState[item.rowIdx]?.id || 'p1', item.actionRef, {
-    skill: {
+    skill: buildSyntheticSkillMeta('item', {
       id: `item_${itemId}`,
       name: `道具:${def.name}`,
-      mp: 0,
-      type: def.icon,
-      isItem: true,
       itemId,
+      icon: def.icon,
       desc: def.desc
-    },
+    }),
     allyTargetId: gameState.itemTargetId
   });
   showBanner(`🎒 已指定對【${chosenAlly ? chosenAlly.name : '隊友'}】使用【${def.name}】！`);
 
   rt.currentSelectIdx = (rt.currentSelectIdx + 1) % rt.selectableQueue.length;
+  rt.attackTargetMode = 'enemy';
   renderPartyPanel();
   renderCommandDrawer();
+  renderTurnOrderTrack();
 }
 
 export function addBoost() {
@@ -1275,15 +1397,28 @@ export function renderTurnOrderTrack(activeId = null) {
   const units = [];
   rt.partyState.forEach(p => {
     if (p.inParty === false) return;
-    if (p.hp > 0) units.push({ id: p.id, name: p.name.slice(0, 2), agi: p.agi, isEnemy: false });
-    if (p.hasPet && p.pet.hp > 0) units.push({ id: p.pet.id, name: p.pet.name.slice(0, 2), agi: p.pet.agi, isEnemy: false });
+    if (p.hp > 0) {
+      const act0 = p.plannedActions?.[0];
+      const prio = (!p.isAI && !rt.isExecuting && act0 && act0.userConfirmed === false) ? 0 : getActionPriority(act0?.skill);
+      units.push({ id: p.id, name: p.name.slice(0, 2), agi: p.agi + prio, isEnemy: false });
+    }
+    if (p.hasPet && p.pet.hp > 0) {
+      const pAct = p.pet.plannedAction;
+      const pPrio = (!p.isAI && !rt.isExecuting && pAct && pAct.userConfirmed === false) ? 0 : getActionPriority(pAct?.skill);
+      units.push({ id: p.pet.id, name: p.pet.name.slice(0, 2), agi: p.pet.agi + pPrio, isEnemy: false });
+    }
   });
   rt.enemyState.forEach(e => {
-    if (e.hp > 0) units.push({ id: e.id, name: e.broken ? '暈眩' : e.name.slice(0, 2), agi: e.agi, isEnemy: true });
+    if (e.hp > 0) {
+      const ePrio = getActionPriority(e, { isEnemy: true, actor: e, charging: Boolean(e.charging) });
+      units.push({ id: e.id, name: e.broken ? '暈眩' : e.name.slice(0, 2), agi: e.agi + ePrio, isEnemy: true });
+    }
   });
   units.sort((a, b) => b.agi - a.agi);
 
-  document.getElementById('order-track').innerHTML = units.map(u => `
+  const trackEl = typeof document !== 'undefined' ? document.getElementById('order-track') : null;
+  if (!trackEl) return;
+  trackEl.innerHTML = units.map(u => `
     <div class="order-icon ${u.isEnemy ? 'enemy' : ''} ${u.id === activeId ? 'active' : ''}">
       <span>${u.name}</span>
     </div>
@@ -1892,9 +2027,10 @@ export function formatBattleDesc(kind, arg = '') {
 
   if (kind === 'tab') {
     if (arg === 'attack') {
-      const baseSk = item?.unit?.skills?.find(s => s.id === 's_atk') || item?.unit?.skills?.[0];
+      const baseSk = getUnitBasicAttack(item?.unit);
       const attr = DESC_ATTR_LABELS[baseSk?.type] || '物理';
-      return { badge: '攻擊', text: `普通攻擊・${attr}・單體（${1 + boostLv} 段連擊）`, meta: 'MP 0' };
+      const hits = (baseSk?.hits || 1) + (isPetTurn ? 0 : boostLv);
+      return { badge: '攻擊', text: `攻擊・${attr}・${hits}段（單體${!isPetTurn ? '，Boost 增加段數' : ''}）`, meta: `${hits}段 · MP 0` };
     }
     if (arg === 'skill') {
       return { badge: '技能', text: '技能・消耗 MP 施放職業或魔物專屬招式', meta: '' };
@@ -1914,12 +2050,13 @@ export function formatBattleDesc(kind, arg = '') {
   }
 
   if (kind === 'attack_enemy') {
-    const baseSk = item?.unit?.skills?.find(s => s.id === 's_atk') || item?.unit?.skills?.[0];
+    const baseSk = getUnitBasicAttack(item?.unit);
     const attr = DESC_ATTR_LABELS[baseSk?.type] || '物理';
+    const hits = (baseSk?.hits || 1) + (isPetTurn ? 0 : boostLv);
     return {
       badge: '攻擊',
-      text: `普通攻擊・${attr}・單體（對 ${targetEnemy?.name || '敵方'} 發動 ${1 + boostLv} 段攻擊）`,
-      meta: `${1 + boostLv}段 · MP 0`
+      text: `攻擊・${attr}・${hits}段（對 ${targetEnemy?.name || '敵方'} 發動攻擊）`,
+      meta: `${hits}段 · MP 0`
     };
   }
 
@@ -1934,10 +2071,18 @@ export function formatBattleDesc(kind, arg = '') {
   if (kind === 'skill') {
     const sk = item?.unit?.skills?.[Number(arg)];
     if (sk) {
-      const attr = DESC_ATTR_LABELS[sk.type] || '物理';
-      const isAoe = Boolean(sk.aoe || sk.target === 'all_enemies');
-      const isSupport = sk.type === 'heal' || sk.type === 'buff';
-      const scope = isAoe ? (isSupport ? '我方全體' : '全體') : (isSupport ? '我方單體' : '單體');
+      if (isAllyGuardSkill(sk)) {
+        return {
+          badge: '護衛',
+          text: `${sk.name}：護衛・我方單體（攔截單體物理近戰，魔法／遠程／範圍攻擊不可攔截，持續 1 回合）`,
+          meta: `MP ${sk.mp || 0}`
+        };
+      }
+      const iconKey = getSkillIconKey(sk);
+      const attr = DESC_ATTR_LABELS[iconKey] || '物理';
+      const isAoe = Boolean(sk.aoe || sk.target === 'all_enemies' || sk.targetScope === 'all');
+      const isSupport = isNonAttackSkill(sk);
+      const scope = isAoe ? (isSupport ? '我方全體' : '全體') : (isSelfDefendSkill(sk) ? '自身' : (isSupport ? '我方單體' : '單體'));
       const effectTag = isSupport ? attr : `${attr}傷害`;
       const hitsPart = (!isSupport && (sk.hits || 1) > 1) ? `・${sk.hits}段` : '';
       const descPart = sk.desc ? `（${sk.desc}）` : '';
@@ -2042,6 +2187,13 @@ export function formatBattleDesc(kind, arg = '') {
       }
       if (pending?.kind === 'skill') {
         const sk = item?.unit?.skills?.[pending.skillIdx];
+        if (isAllyGuardSkill(sk)) {
+          return {
+            badge: '護衛',
+            text: `保護【${ally.unit.name}】：攔截單體物理近戰，魔法／遠程／範圍攻擊不可攔截，持續 1 回合。`,
+            meta: `MP ${sk.mp || 0}`
+          };
+        }
         const skPart = sk ? `施放【${sk.name}】${sk.desc ? `（${sk.desc}）` : ''}` : '施放支援技能';
         return { badge: '目標', text: `對象：${ally.label}・${skPart}`, meta: '' };
       }
@@ -2289,11 +2441,19 @@ export function initBattleDescBar() {
       const delta = isRight ? 1 : -1;
       const nextIdx = activeIdx === -1 ? 0 : (activeIdx + delta + tabBtns.length) % tabBtns.length;
       const nextTab = tabBtns[nextIdx];
-      if (stage === 1 && nextTab.dataset.arg) {
+      if (stage === 1 && nextTab.dataset.arg && nextTab.dataset.arg !== 'guard') {
         switchCommandTab(nextTab.dataset.arg);
       }
       nextTab.focus({ preventScroll: true });
       updateFromEl(nextTab);
+      return;
+    }
+
+    // Stage 2 攻擊目標選擇：A / D 切換敵方／我方
+    const pendingKind = gameState.ui?.cmdPendingAction?.kind;
+    if ((isLeft || isRight) && !ordersOpen && stage === 2 && (pendingKind === 'attack_enemy' || pendingKind === 'attack_ally')) {
+      ev.preventDefault();
+      setAttackTargetMode(pendingKind === 'attack_enemy' ? 'ally' : 'enemy');
       return;
     }
 
